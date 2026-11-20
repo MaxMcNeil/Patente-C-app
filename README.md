@@ -113,3 +113,10 @@ L'appli ne dit et n'affiche que **Vero**, **Falso**, ou le numéro du choix (**u
 
 ## Numéro de la question
 « Domanda 12 : … », « quiz n° 3 … », « 7) … » : le numéro de la question est retiré avant l'analyse et n'est jamais pris pour un choix. Seuls les numéros devant les options (uno/1, due/2…) comptent ; la réponse dite est le numéro du bon choix, ou Vero / Falso. Cadre fixe : patente C et CQC italiennes, réponses en italien.
+
+## Tenue en arrière-plan (APK v3)
+- **Chien de garde** : le service interroge la page toutes les 10 s ; sans réponse depuis 30 s (page figée par Android), il la recharge et l'écoute reprend toute seule.
+- **Réseau instable** : l'écoute ne s'arrête plus jamais d'elle-même (réessais espacés jusqu'à 12 s) ; seuls « stop », le bouton ou la notification l'arrêtent.
+- **Reconnaisseur bloqué** (micro pris par une autre appli) : il est recréé au prochain essai.
+- **Focus audio** : musique ou vidéo d'une autre appli baissent le son pendant la réponse.
+- **Honor / MagicOS** : Réglages → Batterie → Lancement d'applications → Patente C → Gérer manuellement → activer *Lancement automatique*, *Lancement secondaire* et *Exécution en arrière-plan* ; puis, dans les applis récentes, verrouiller la carte de l'appli (ne pas la balayer).

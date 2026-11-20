@@ -8,6 +8,8 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.media.AudioAttributes
+import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.os.Bundle
 import android.os.Handler
@@ -27,6 +29,10 @@ import java.util.Locale
 class VoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListener {
     companion object {
         @Volatile var inst: VoiceService? = null
+        @Volatile var convOn = false
+        @Volatile var resumeFlag = false
+        @Volatile var lastAlive = System.currentTimeMillis()
+        fun alive() { lastAlive = System.currentTimeMillis() }
 
         /** what = listen | speak | stop */
         fun cmd(ctx: Context, what: String, lang: String?, text: String?) {
@@ -57,9 +63,45 @@ class VoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListener
 
     override fun onBind(i: Intent?): IBinder? = null
 
+    /** Chien de garde : toutes les 10 s on interroge la page ; muette depuis plus de 30 s (figée par le système) -> on la recharge,
+     *  et elle relance l'écoute toute seule (drapeau mémorisé côté page). */
+    private val watch = object : Runnable {
+        override fun run() {
+            try {
+                if (convOn) {
+                    js("window.__nv&&window.__nv.ping&&window.__nv.ping()")
+                    if (System.currentTimeMillis() - lastAlive > 30000) {
+                        lastAlive = System.currentTimeMillis()
+                        try { sr?.cancel() } catch (_: Exception) {}
+                        val w = MainActivity.web
+                        resumeFlag = true
+                        if (w != null) w.post { try { w.reload() } catch (_: Exception) {} }
+                    }
+                }
+            } catch (_: Exception) {}
+            h.postDelayed(this, 10000)
+        }
+    }
+
+    private var focus: AudioFocusRequest? = null
+    /** Focus audio : la musique ou une vidéo d'une autre appli baisse son pendant la réponse. */
+    private fun focus(on: Boolean) {
+        try {
+            val am = getSystemService(AudioManager::class.java)
+            if (on) {
+                val r = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+                    .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANCE_ACCESSIBILITY)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()).build()
+                focus = r; am.requestAudioFocus(r)
+            } else { focus?.let { am.abandonAudioFocusRequest(it) }; focus = null }
+        } catch (_: Exception) {}
+    }
+
     override fun onCreate() {
         super.onCreate()
         inst = this
+        lastAlive = System.currentTimeMillis()
+        h.postDelayed(watch, 10000)
         try {
             val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
             wake = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "patente:voice").also { it.acquire() }
@@ -71,9 +113,9 @@ class VoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListener
         ttsReady = status == TextToSpeech.SUCCESS
         tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
             override fun onStart(id: String?) {}
-            override fun onDone(id: String?) { js("window.__nv&&window.__nv.spoken&&window.__nv.spoken()") }
+            override fun onDone(id: String?) { focus(false); js("window.__nv&&window.__nv.spoken&&window.__nv.spoken()") }
             @Deprecated("Deprecated in Java")
-            override fun onError(id: String?) { js("window.__nv&&window.__nv.spoken&&window.__nv.spoken()") }
+            override fun onError(id: String?) { focus(false); js("window.__nv&&window.__nv.spoken&&window.__nv.spoken()") }
         })
         val p = pending
         if (ttsReady && p != null) { pending = null; speak(p.first, p.second) }
@@ -129,9 +171,11 @@ class VoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListener
     /** graceMs > 0 : écoute de continuation, abandonnée si personne ne se remet à parler dans ce délai. */
     private fun listen(lang: String, graceMs: Long) {
         try { tts?.stop() } catch (_: Exception) {}
+        focus(false)
         began = false
         h.removeCallbacks(graceStop)
         muteBeep(true)
+        try { sr?.cancel() } catch (_: Exception) {}
         if (sr == null) {
             if (!SpeechRecognizer.isRecognitionAvailable(this)) {
                 js("window.__nv&&window.__nv.heard&&window.__nv.heard(null,'service-not-allowed')"); return
@@ -158,6 +202,7 @@ class VoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListener
         if (t == null || !ttsReady) { pending = Pair(text, lang); return }
         if (text.isBlank()) { js("window.__nv&&window.__nv.spoken&&window.__nv.spoken()"); return }
         try { t.language = Locale.forLanguageTag(lang) } catch (_: Exception) {}
+        focus(true)
         t.speak(text.take(3500), TextToSpeech.QUEUE_FLUSH, null, "u" + System.nanoTime())
     }
 
@@ -182,7 +227,11 @@ class VoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListener
             SpeechRecognizer.ERROR_AUDIO -> "audio-capture"
             else -> "error"
         }
-        if (e == SpeechRecognizer.ERROR_RECOGNIZER_BUSY) try { sr?.cancel() } catch (_: Exception) {}
+        if (e == SpeechRecognizer.ERROR_RECOGNIZER_BUSY || e == SpeechRecognizer.ERROR_AUDIO || code == "error") {
+            // reconnaisseur bloqué (micro pris par une autre appli, etc.) : on le recrée au prochain essai
+            try { sr?.cancel(); sr?.destroy() } catch (_: Exception) {}
+            sr = null
+        }
         send(null, code)
     }
 
@@ -195,6 +244,9 @@ class VoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListener
     override fun onEvent(t: Int, b: Bundle?) {}
 
     private fun shutdown() {
+        convOn = false
+        h.removeCallbacks(watch)
+        focus(false)
         muteBeep(false)
         try { sr?.cancel() } catch (_: Exception) {}
         try { tts?.stop() } catch (_: Exception) {}
@@ -203,6 +255,9 @@ class VoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListener
     }
 
     override fun onDestroy() {
+        convOn = false
+        h.removeCallbacks(watch)
+        focus(false)
         muteBeep(false)
         inst = null
         try { sr?.destroy() } catch (_: Exception) {}

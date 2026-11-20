@@ -197,7 +197,7 @@ const kbKey=()=>"kb:"+(CFG.active||"demo"),mineKey=()=>"mine:"+(CFG.active||"dem
 
 let LASTSAY=Promise.resolve();
 const NV=window.NativeVoice||null;                 // présent seulement dans l'appli Android (voir android/)
-window.__nv={heard:null,spoken:null,stopped:()=>{if(typeof CONV!=="undefined"&&CONV)stopConv(true)}};
+window.__nv={ping:()=>{try{NV&&NV.alive&&NV.alive()}catch(e){}},heard:null,spoken:null,stopped:()=>{if(typeof CONV!=="undefined"&&CONV)stopConv(true)}};
 let LASTSPOKEN="",LASTSPOKENAT=0,LASTQ="",LASTQAT=0;
 function say(t){
   if(t){LASTSPOKEN=String(t);LASTSPOKENAT=Date.now()}
@@ -475,7 +475,7 @@ async function convLoop(){
     const t0=Date.now(),heard=await listenOnce();
     if(!CONV)break;
     if(RECERR==="not-allowed"||RECERR==="service-not-allowed"){setConv("Micro refusé : autorise-le dans Chrome (cadenas de la barre d'adresse).");return stopConv(true)}
-    if(RECERR==="network"){if(++errs>=5){setConv("Reconnaissance vocale indisponible (réseau). Mode arrêté.");return stopConv(true)}setConv("Réseau instable, nouvel essai…");await nsleep(2500);continue}
+    if(RECERR==="network"){errs=Math.min(errs+1,8);setConv("Réseau instable, nouvel essai…");await nsleep(Math.min(2500*errs,12000));continue}   // jamais d'arrêt : on réessaie tant que l'utilisateur ne dit pas stop
     if(heard===null){if(RECERR&&RECERR!=="no-speech"&&RECERR!=="aborted"){bad=Math.min(bad+1,6);await nsleep(700*bad)}else if(Date.now()-t0<900)await nsleep(900);continue}   // silence : on réécoute, toujours
     errs=0;bad=0;
     let said=heard.trim();
@@ -497,20 +497,24 @@ async function convLoop(){
 }
 function stopConv(silent){
   CONV=false;try{if(REC)REC.abort()}catch(e){}
-  if(NV)try{NV.stop()}catch(e){}
+  if(NV)try{NV.active&&NV.active(false);NV.stop()}catch(e){}
   if(window.speechSynthesis)speechSynthesis.cancel();
   wakeLock(false);micLabel(false);
   if(!silent)setConv("");else if(!$("convmsg").textContent.startsWith("Micro")&&!$("convmsg").textContent.includes("indisponible"))setConv("Mode conversation arrêté.");
 }
-$("conv").onclick=()=>{
-  if(CONV)return stopConv(false);
+function startConv(){
+  if(CONV)return;
   if(!SR&&!NV){$("note").hidden=false;return}
   // la conversation se fait dans la langue de la base (italien pour la patente)
   const L=(KB.meta&&KB.meta.langue)||"it";
   if(LOC[L]){$("lang").value=L;const a=active();if(a){a.lang=L;saveCfg()}}
   CONV=true;micLabel(true);
+  if(NV)try{NV.active&&NV.active(true)}catch(e){}
   if(!NV)wakeLock(true);convLoop();
-};
+}
+$("conv").onclick=()=>{if(CONV)return stopConv(false);startConv()};
+/* appli Android : si la page a été rechargée par le chien de garde (page figée en arrière-plan), l'écoute reprend toute seule */
+if(NV){try{if(NV.resume&&NV.resume())setTimeout(()=>{if(!CONV)startConv()},1500)}catch(e){}}
 $("mic").onclick=$("conv").onclick;
 
 
