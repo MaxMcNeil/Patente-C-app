@@ -169,6 +169,18 @@
   }
 
   /* ---------- QCM : A ... B ... C ... ---------- */
+  /* « Domanda 12 : … », « quiz n° 3 … », « 7) … », « domanda dodici … » : le numéro de la QUESTION n'est pas un choix de réponse. */
+  const QW = "uno|due|tre|quattro|cinque|sei|sette|otto|nove|dieci|undici|dodici|tredici|quattordici|quindici|sedici|diciassette|diciotto|diciannove|venti|trenta|quaranta|cinquanta|sessanta|settanta|ottanta|novanta|cento";
+  const QLAB = "(?:domanda|quesito|quiz|question|numero|n[°º.]|#|esercizio|test)";
+  const QRE = new RegExp("^\\s*(?:" + QLAB + "\\s*(?:" + QLAB + "\\s*)*(?:\\d{1,3}|(?:" + QW + ")(?:\\s+(?:" + QW + "))?)\\b|\\d{1,3}\\s*[.):])[\\s:.)\\-–,]*", "i");
+  function stripQNum(raw) {
+    const s = String(raw == null ? "" : raw);
+    const m = s.match(QRE);
+    if (!m) return { text: s.trim(), n: null };
+    const rest = s.slice(m[0].length).trim();
+    if (rest.split(/\s+/).filter(Boolean).length < 3) return { text: s.trim(), n: null };     // trop court : ce n'était pas une étiquette
+    return { text: rest, n: m[0].trim() };
+  }
   function parseMcq(raw) {
     const words = String(raw).replace(/\s+/g, " ").trim().split(" ");
     const marks = [];
@@ -198,7 +210,7 @@
       for (const nx of marks) if (nx.k === k && nx.L === letters[seq.length] && nx.i > lastI + 1) tryFrom(seq.concat([nx]), k);
     };
     for (const m0 of marks) if (m0.L === "a") tryFrom([m0], m0.k);
-    if (!best || best[0].i < 3) return null;
+    if (!best || best[0].i < 2) return null;
     const tail = /\s+(réponse|reponse|risposta|option|opzione|choix|scelta|answer|ou|o|or)$/i;
     const q = words.slice(0, best[0].i).join(" ").replace(tail, "").trim();
     const opts = best.map((m, k) => {
@@ -365,7 +377,7 @@
   }
 
   const windowTexts = t => windows(t).map(x => x.w);
-  const api = { toks, passageOf: (idx, r, sentence) => passage(idx, r, sentence), norm, buildIndex, buildIndexAsync, search, parseMcq, answerMcq, answerYN, answer, sentences, resolveVotes, windowTexts, stmtOf, answerMulti, numsOf, hasNeg };
+  const api = { stripQNum, toks, passageOf: (idx, r, sentence) => passage(idx, r, sentence), norm, buildIndex, buildIndexAsync, search, parseMcq, answerMcq, answerYN, answer, sentences, resolveVotes, windowTexts, stmtOf, answerMulti, numsOf, hasNeg };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.Engine = api;
 })(typeof self !== "undefined" ? self : this);

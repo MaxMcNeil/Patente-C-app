@@ -378,7 +378,7 @@ async function ask1(heard,my){
   const res=$("res");res.hidden=false;
   if(IDXP)await IDXP;                      // l'index se construit par petites tranches : on l'attend ici
   if(my!==ASKN)return;
-  const text=applyLexique(heard);
+  const text=Engine.stripQNum(applyLexique(heard)).text;      // « Domanda 12 : … » : on retire le numéro de la question, seules les options comptent
   let variants=[{text}],note="";
   const iaOn=!SAFE&&!!(CFG.ia&&CFG.ia.on&&window.Ia&&Ia.ready());
   const aiAnswers=iaOn&&CFG.ia.answer!==false;     // l'IA répond directement : inutile de lui demander aussi de reformuler (1 appel au lieu de 2)

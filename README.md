@@ -110,3 +110,6 @@ L'appli ne dit et n'affiche que **Vero**, **Falso**, ou le numéro du choix (**u
 - L'APK garde la page web « importante » même quand tu ouvres une autre appli, ne la met jamais en pause, et pilote les attentes de la boucle par le natif (les minuteries JavaScript sont ralenties en arrière-plan). Pour que ça tienne : accepte l'exemption batterie demandée au premier lancement.
 - QCM dictés avec des options très longues : la découpe essaie toutes les suites possibles (un « due » ou « tre » dans le texte d'une option ne la casse plus) ; l'écoute accepte jusqu'à 90 s d'affilée et fusionne jusqu'à 10 morceaux séparés par des pauses.
 - En cas de sources qui se contredisent (ou mode strict + source non vérifiée), l'appli ne devine pas : écran « — », rien n'est dit, le téléphone vibre.
+
+## Numéro de la question
+« Domanda 12 : … », « quiz n° 3 … », « 7) … » : le numéro de la question est retiré avant l'analyse et n'est jamais pris pour un choix. Seuls les numéros devant les options (uno/1, due/2…) comptent ; la réponse dite est le numéro du bon choix, ou Vero / Falso. Cadre fixe : patente C et CQC italiennes, réponses en italien.

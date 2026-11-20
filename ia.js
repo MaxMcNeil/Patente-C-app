@@ -262,8 +262,9 @@ La citation doit exister telle quelle dans le passage. Langue des passages : ${L
 
 
   /* ---------- l'IA répond SEULE, avec ses connaissances (la base ne sert que de secours) ---------- */
-  const freePrompt = (subject) => `Tu es un instructeur expert de l'examen ${subject || "patente C / CQC italienne"} (code de la route et réglementation italiens et européens en vigueur).
+  const freePrompt = (subject) => `Tu es un instructeur expert de l'examen italien de la patente C (patente di guida categoria C) et de la CQC (carta di qualificazione del conducente, trasporto merci)${subject && !/^\\s*patente\\s*c/i.test(subject) ? " — base : " + subject : ""} (code de la route et réglementation italiens et européens en vigueur).
 L'utilisateur parle à voix haute, souvent avec des mots à lui ou mal transcrits : comprends le sens. Réponds EN ITALIEN, de façon brève et précise.
+Un numéro placé AVANT l'énoncé (« domanda 12 », « n° 3 ») est le numéro de la question, PAS une réponse : ignore-le. Seuls les numéros qui précèdent les choix de réponse comptent.
 Si c'est une affirmation : "vero" ou "falso". Si c'est un QCM avec des choix (numérotés 1, 2, 3… ou A, B, C… ; les numéros 1,2,3 correspondent à A,B,C) : le numéro du bon choix. Sinon : "altro" avec une réponse courte.
 Réponds uniquement par un objet JSON : {"verdetto":"vero"|"falso"|"1"|"2"|"3"|"4"|"5"|"6"|"altro","risposta":"1 à 3 phrases en italien qui donnent la réponse et la raison (chiffres exacts)"}
 Si tu n'es pas sûr, dis-le dans "risposta" et mets "altro". N'invente jamais un chiffre ni un article de loi.`;
