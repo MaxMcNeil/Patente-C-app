@@ -422,11 +422,11 @@ $("f").onsubmit=e=>{e.preventDefault();ask($("txt").value)};
 $("txt").addEventListener("keydown",e=>{if(e.key==="Enter"&&!e.shiftKey){e.preventDefault();ask($("txt").value)}});
 
 /* ---------- mode conversation mains libres ----------
-   L'appli écoute, répond à voix haute, puis se remet à écouter. « stop » (ou basta, fine…) l'arrête.
+   L'appli écoute, répond à voix haute, puis se remet à écouter. Le bouton rond l'arrête (pas de commande vocale : la question est finie quand tu te tais).
    Limite du web : Chrome coupe le micro quand l'écran se verrouille. On garde l'écran allumé (Wake Lock)
    et la boucle reprend toute seule au retour de l'appli. */
 let CONV=false,WL=null;
-const STOPW=/^\W*(stop|basta|ferma|fermati|fermo|termina|esci|fine|smetti|chiudi|arrête|arrete)\b/i;
+const STOPW=/^\W*(stop|basta|ferma|fermati|fermo|termina|esci|smetti|chiudi|arrête|arrete)\b/i;   // un de ces mots SEUL = bruit, ignoré (l'arrêt se fait au bouton)
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 /* attente de la boucle d'écoute : dans l'appli Android elle est pilotée par le natif (les setTimeout sont ralentis en arrière-plan) */
 const nsleep=ms=>(NV&&NV.sleep&&CONV)?new Promise(r=>{let d=false;const f=()=>{if(!d){d=true;window.__nv.slept=null;r()}};window.__nv.slept=f;try{NV.sleep(ms)}catch(e){f()}setTimeout(f,ms+20000)}):sleep(ms);
@@ -460,7 +460,9 @@ function listenOnce(grace){
     try{r.start();if(grace>0)timer=setTimeout(()=>{if(!started)try{r.abort()}catch(e){}},grace)}catch(e){RECERR="start";res(null)}
   });
 }
-const GRACE=2200;   // pause tolérée au milieu d'une question avant de répondre (ms)
+const GRACE=2200;
+/* fin de question : un QCM dont toutes les options sont dites attend moins longtemps qu'une phrase qui pourrait continuer */
+function graceFor(t){try{const m=Engine.parseMcq(t);if(m&&m.opts.length>=3&&m.opts[m.opts.length-1].split(/\s+/).length>=2)return 1500}catch(e){}return GRACE}   // pause tolérée au milieu d'une question avant de répondre (ms)
 const sameTxt=s=>Engine.toks(s).join(" ");
 /* ce que le micro vient d'entendre est-il l'écho de la réponse que l'appli vient de dire (ou la même question reprise) ? */
 function isEcho(said){
@@ -475,7 +477,7 @@ async function convLoop(){
   let errs=0,bad=0;
   while(CONV){
     if(document.hidden&&!NV){setConv("En pause : écran verrouillé ou appli en arrière-plan. Reviens sur l'appli pour reprendre.");await waitVisible();continue}
-    setConv("Je t'écoute… (touche le bouton pour arrêter)");
+    setConv("Je t'écoute… (touche le bouton rond pour arrêter)");
     const t0=Date.now(),heard=await listenOnce();
     if(!CONV)break;
     if(RECERR==="not-allowed"||RECERR==="service-not-allowed"){setConv("Micro refusé : autorise-le dans Chrome (cadenas de la barre d'adresse).");return stopConv(true)}
@@ -485,17 +487,16 @@ async function convLoop(){
     let said=heard.trim();
     // pause courte au milieu de la question : on attend la suite (jusqu'à 10 morceaux) avant de répondre
     for(let k=0;k<10&&CONV;k++){
-      setConv("Je t'écoute encore… (touche le bouton pour arrêter)");
-      const more=await listenOnce(GRACE);
+      setConv("Je t'écoute encore… (touche le bouton rond pour arrêter)");
+      const more=await listenOnce(graceFor(said));
       if(!CONV)break;
       if(!more)break;
       said+=" "+more.trim();
     }
     if(!CONV)break;
-    // « stop » dit SEUL arrête l'écoute ; dit à la fin d'une question (« …2 m 50 stop ») ce n'est qu'un mot de fin : on l'enlève et on répond
-    if(STOPW.test(said)&&said.replace(/[^\p{L}\p{N}]+/gu," ").trim().split(/\s+/).length<=1){return stopConv(true)}
-    said=said.replace(/[\s,.;:!?-]*\b(stop|basta|fine)\b[\s.!?]*$/i,"").trim();
-    if(!said){await nsleep(300);continue}
+    // pas de commande vocale « stop » : un éventuel « stop » parlé est du bruit, on l'enlève ; la question est finie quand tu te tais
+    said=said.replace(/[\s,.;:!?-]*\b(stop)\b[\s.!?]*$/i,"").trim();
+    if(!said||STOPW.test(said)&&said.replace(/[^\p{L}\p{N}]+/gu," ").trim().split(/\s+/).length<=1){await nsleep(300);continue}
     if(isEcho(said)){setConv("Je t'écoute… (écho ignoré)");await nsleep(500);continue}   // l'appli s'était entendue elle-même
     LASTQ=sameTxt(said);LASTQAT=Date.now();
     $("txt").value=said;setConv("Je cherche la réponse…");

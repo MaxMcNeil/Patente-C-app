@@ -127,5 +127,5 @@ L'appli ne dit et n'affiche que **Vero**, **Falso**, ou le numéro du choix (**u
 - **Clés** : la page les transmet au service (mémorisées sur le téléphone). Les clés doivent donc être renseignées dans l'APK.
 - **Copier / coller la config** : Réglages → IA : « Copier ma config » dans Chrome, puis « Appliquer la config collée » dans l'APK (clés IA, dépôt, jeton, branche). Le code contient tes clés : ne le partage pas.
 
-## « stop »
-« stop » dit **seul** arrête l'écoute. Dit à la fin d'une question (« … 2 m 50 stop »), c'est un simple mot de fin : il est retiré et la question est posée. Fin de question = silence (2,2 s). Arrêt aussi par le bouton rond ou le bouton « Arrêter » de la notification.
+## Pas de « stop » vocal
+Il n'y a plus de commande vocale « stop ». La question est finie quand tu te tais (≈ 2,2 s ; ≈ 1,5 s pour un QCM dont toutes les options sont dites). Un « stop » parlé est ignoré (retiré en fin de question). L'arrêt se fait avec le bouton rond ou le bouton « Arrêter » de la notification.
