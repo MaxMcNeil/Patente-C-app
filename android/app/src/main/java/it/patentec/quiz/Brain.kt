@@ -4,6 +4,10 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 
 /** Réponses natives, sans la page web : appelle Gemini / Groq (API compatible OpenAI) et renvoie
  *  « Vero », « Falso » ou le numéro en italien (« uno », « due »…), ou null si aucune réponse fiable. */
@@ -54,40 +58,63 @@ object Brain {
         "Si c'est une affirmation, choisis vero ou falso. Si c'est un QCM avec des choix numérotés 1, 2, 3… (ou A, B, C = 1, 2, 3), donne le numéro du bon choix. " +
         "Réponds uniquement par un objet JSON {\"verdetto\":\"vero\"} ou {\"verdetto\":\"falso\"} ou {\"verdetto\":\"2\"}. Choisis toujours la réponse la plus probable ; n'invente jamais de chiffre."
 
-    /** Mot à dire (« Vero », « Falso », « due »…) ou null. Appel réseau : à lancer hors du thread principal. */
+    /** Mot à dire (« Vero », « Falso », « due »…) ou null. Appel réseau : à lancer hors du thread principal.
+     *  Le 2e fournisseur est lancé en parallèle si le 1er n'a pas répondu après 5 s (ou tout de suite s'il échoue). */
     fun answer(provs: List<Prov>, raw: String): String? {
         val text = stripQ(raw)
-        if (text.isBlank()) return null
-        for (p in provs) {
-            var prov = p
-            try {
-                var r = post(prov, text)
-                if (r.first == 404 || r.first == 400) {            // modèle retiré ou refusé : on cherche un modèle disponible
-                    val m = heal(prov)
-                    if (m != null && m != prov.model) { prov = Prov(prov.url, prov.key, m); r = post(prov, text) }
-                }
-                if (r.first in 200..299) {
-                    val w = verdict(contentOf(r.second))
-                    if (w != null) return w
-                }
-            } catch (_: Exception) {}
+        if (text.isBlank() || provs.isEmpty()) return null
+        val result = AtomicReference<String?>(null)
+        val latch = CountDownLatch(1)
+        val remaining = AtomicInteger(provs.size)
+        val firstDone = CountDownLatch(1)
+        for ((i, p) in provs.withIndex()) {
+            Thread {
+                try {
+                    if (i > 0) firstDone.await(5, TimeUnit.SECONDS)
+                    if (result.get() == null) {
+                        val w = one(p, text)
+                        if (w != null) result.compareAndSet(null, w)
+                    }
+                } catch (_: Exception) {}
+                if (i == 0) firstDone.countDown()
+                if (result.get() != null || remaining.decrementAndGet() == 0) latch.countDown()
+            }.start()
+        }
+        try { latch.await(35, TimeUnit.SECONDS) } catch (_: Exception) {}
+        return result.get()
+    }
+
+    /** Un fournisseur : au besoin on retire « reasoning_effort » (400) puis on cherche un modèle disponible (404 / 400). */
+    private fun one(p: Prov, text: String): String? {
+        var prov = p
+        var eff = true
+        for (attempt in 0 until 3) {
+            val r = try { post(prov, text, eff) } catch (_: Exception) { return null }
+            if (r.first in 200..299) return verdict(contentOf(r.second))
+            if (r.first == 400 && eff) { eff = false; continue }
+            if (r.first == 404 || r.first == 400) {
+                val m = heal(prov)
+                if (m != null && m != prov.model) { prov = Prov(prov.url, prov.key, m); continue }
+            }
+            return null
         }
         return null
     }
 
-    private fun post(p: Prov, user: String): Pair<Int, String> {
+    private fun post(p: Prov, user: String, eff: Boolean): Pair<Int, String> {
         val c = URL(p.url + "/chat/completions").openConnection() as HttpURLConnection
         try {
             c.requestMethod = "POST"
             c.connectTimeout = 8000
-            c.readTimeout = 25000
+            c.readTimeout = 15000
             c.doOutput = true
             c.setRequestProperty("Content-Type", "application/json")
             c.setRequestProperty("Authorization", "Bearer " + p.key)
             val msgs = JSONArray()
                 .put(JSONObject().put("role", "system").put("content", SYSTEM))
                 .put(JSONObject().put("role", "user").put("content", user.take(4000)))
-            val body = JSONObject().put("model", p.model).put("temperature", 0).put("max_tokens", 120).put("messages", msgs)
+            val body = JSONObject().put("model", p.model).put("temperature", 0).put("max_tokens", 1024).put("messages", msgs)
+            if (eff) body.put("reasoning_effort", "low")
             c.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
             val code = c.responseCode
             val st = if (code in 200..299) c.inputStream else c.errorStream

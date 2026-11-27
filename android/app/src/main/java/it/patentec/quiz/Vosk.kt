@@ -1,0 +1,98 @@
+package it.patentec.quiz
+
+import android.content.Context
+import android.media.AudioFormat
+import android.media.AudioRecord
+import android.media.MediaRecorder
+import android.os.Handler
+import org.json.JSONObject
+import org.vosk.Model
+import org.vosk.Recognizer
+import org.vosk.android.StorageService
+
+/** Reconnaissance vocale hors ligne (Vosk, italien) : marche écran verrouillé et sans moteur vocal Google.
+ *  Même méthode que l'appli Prompteur. Le modèle est embarqué dans l'APK (assets/model-it). */
+object VoskEngine {
+    @Volatile var model: Model? = null
+    @Volatile var failed: String? = null
+    @Volatile private var loading = false
+    @Volatile private var sess = 0
+
+    fun load(ctx: Context) {
+        if (model != null || loading) return
+        loading = true
+        try {
+            StorageService.unpack(ctx, "model-it", "model",
+                { m -> model = m; loading = false; VoiceService.logEv("Vosk : modèle italien prêt") },
+                { e -> failed = e.message ?: "erreur"; loading = false; VoiceService.logEv("Vosk : modèle indisponible : " + failed) })
+        } catch (e: Throwable) {
+            loading = false
+            failed = e.message ?: "erreur"
+            VoiceService.logEv("Vosk : chargement impossible : " + failed)
+        }
+    }
+
+    fun stop() { sess++ }
+
+    /** Écoute UNE question. Les morceaux séparés par une pause plus courte que graceMs sont fusionnés.
+     *  onDone(texte, erreur) est appelé sur le thread principal : texte null + erreur si rien d'exploitable. */
+    fun listen(h: Handler, graceMs: Long, onDone: (String?, String) -> Unit) {
+        val m = model
+        if (m == null) { onDone(null, "nomodel"); return }
+        val my = ++sess
+        Thread {
+            var ar: AudioRecord? = null
+            var rec: Recognizer? = null
+            var err = ""
+            var result: String? = null
+            try {
+                val rate = 16000
+                val minBuf = AudioRecord.getMinBufferSize(rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
+                val a = AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, rate, AudioFormat.CHANNEL_IN_MONO,
+                    AudioFormat.ENCODING_PCM_16BIT, Math.max(minBuf, rate))
+                ar = a
+                if (a.state != AudioRecord.STATE_INITIALIZED) { err = "audio-capture"; throw IllegalStateException("micro indisponible") }
+                val r = Recognizer(m, 16000.0f)
+                rec = r
+                a.startRecording()
+                if (a.recordingState != AudioRecord.RECORDSTATE_RECORDING) { err = "audio-capture"; throw IllegalStateException("micro refusé") }
+                val buf = ShortArray(1600)
+                val out = ByteArray(3200)
+                var text = ""
+                var pieces = 0
+                var lastFinal = 0L
+                while (sess == my) {
+                    val n = a.read(buf, 0, buf.size)
+                    if (n < 0) { err = "audio-capture"; break }
+                    if (n == 0) continue
+                    for (i in 0 until n) {
+                        val v = buf[i].toInt()
+                        out[2 * i] = (v and 0xff).toByte()
+                        out[2 * i + 1] = (v shr 8).toByte()
+                    }
+                    val fin = r.acceptWaveForm(out, n * 2)
+                    val now = System.currentTimeMillis()
+                    if (fin) {
+                        val t = JSONObject(r.result).optString("text", "").trim()
+                        if (t.isNotEmpty()) { text = (text + " " + t).trim(); pieces++; lastFinal = now }
+                    } else {
+                        val pt = JSONObject(r.partialResult).optString("partial", "").trim()
+                        if (pt.isNotEmpty() && text.isNotEmpty()) lastFinal = now      // il reparle : on repousse la fin
+                    }
+                    if (text.isNotEmpty() && (now - lastFinal > graceMs || pieces >= 10)) { result = text; break }
+                }
+            } catch (e: Throwable) {
+                if (err.isEmpty()) err = "error"
+                VoiceService.logEv("Vosk : erreur " + (e.message ?: e.javaClass.simpleName))
+            } finally {
+                try { ar?.stop() } catch (_: Exception) {}
+                try { ar?.release() } catch (_: Exception) {}
+                try { rec?.close() } catch (_: Exception) {}
+            }
+            if (sess == my) {
+                val res = result
+                h.post { onDone(res, if (res != null) "" else if (err.isEmpty()) "aborted" else err) }
+            }
+        }.start()
+    }
+}

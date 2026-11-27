@@ -5,8 +5,10 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
@@ -35,6 +37,16 @@ class VoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListener
         @Volatile var resumeFlag = false
         @Volatile var lastAlive = System.currentTimeMillis()
         @Volatile var cfgJson: String? = null
+        private val journal = ArrayDeque<String>()
+        private val clock = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US)
+        /** Journal de diagnostic (80 derniers événements), lisible dans Réglages. */
+        fun logEv(msg: String) {
+            synchronized(journal) {
+                journal.addLast(clock.format(java.util.Date()) + " " + msg)
+                while (journal.size > 80) journal.removeFirst()
+            }
+        }
+        fun journalText(): String = synchronized(journal) { journal.joinToString("\n") }
         /** La page a répondu au « ping » : si le service avait pris le relais, il le rend. */
         fun alive() { lastAlive = System.currentTimeMillis(); val s = inst; if (s != null) s.h.post { s.onPong() } }
         /** La page a bien reçu la phrase entendue. */
@@ -74,6 +86,18 @@ class VoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListener
 
     override fun onBind(i: Intent?): IBinder? = null
 
+    /** Écran éteint : la page web n'est plus fiable, le service prend le relais tout de suite (Vosk + IA). Déverrouillage : il la lui rend. */
+    private val screenRx = object : BroadcastReceiver() {
+        override fun onReceive(c: Context?, i: Intent?) {
+            when (i?.action) {
+                Intent.ACTION_SCREEN_OFF -> { logEv("écran éteint"); if (convOn && !native) takeover(null, "écran verrouillé") }
+                Intent.ACTION_USER_PRESENT -> { logEv("écran déverrouillé"); if (native) handback() }
+            }
+        }
+    }
+
+    private fun screenOn(): Boolean = try { (getSystemService(Context.POWER_SERVICE) as PowerManager).isInteractive } catch (_: Exception) { true }
+
     /** Chien de garde : toutes les 5 s on interroge la page.
      *  - sans réponse depuis 15 s (page figée, écran verrouillé…) : le service prend le relais SEUL (écoute, IA, voix) ;
      *  - sans réponse depuis 60 s : on recharge aussi la page, qui relancera son écoute. */
@@ -84,7 +108,7 @@ class VoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListener
                 if (convOn) {
                     js("window.__nv&&window.__nv.ping&&window.__nv.ping()")
                     val now = System.currentTimeMillis()
-                    if (!native && now - lastAlive > 15000) takeover(null)
+                    if (!native && now - lastAlive > 15000) takeover(null, "page muette depuis 15 s")
                     if (now - lastAlive > 60000 && now - lastReload > 60000) {
                         lastReload = now
                         val w = MainActivity.web
@@ -115,6 +139,11 @@ class VoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListener
         super.onCreate()
         inst = this
         lastAlive = System.currentTimeMillis()
+        logEv("service démarré (Android " + android.os.Build.VERSION.SDK_INT + ", " + android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL + ")")
+        try {
+            registerReceiver(screenRx, IntentFilter().apply { addAction(Intent.ACTION_SCREEN_OFF); addAction(Intent.ACTION_USER_PRESENT) })
+        } catch (_: Exception) {}
+        VoskEngine.load(applicationContext)
         h.postDelayed(watch, 5000)
         if (cfgJson == null) cfgJson = try { getSharedPreferences("p", 0).getString("brain", null) } catch (_: Exception) { null }
         try {
@@ -212,6 +241,7 @@ class VoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListener
     }
 
     private fun speak(text: String, lang: String) {
+        VoskEngine.stop()
         try { sr?.cancel() } catch (_: Exception) {}
         muteBeep(false)
         val t = tts
@@ -253,6 +283,7 @@ class VoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListener
             try { sr?.cancel(); sr?.destroy() } catch (_: Exception) {}
             sr = null
         }
+        logEv("reconnaissance Google : erreur " + e + " (" + code + ")")
         send(null, code)
     }
 
@@ -272,7 +303,7 @@ class VoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListener
     private var ackPending = false
     private var ackText: String? = null
     private val ackCheck = Runnable {
-        if (ackPending) { ackPending = false; val t = ackText; ackText = null; takeover(t) }
+        if (ackPending) { ackPending = false; val t = ackText; ackText = null; takeover(t, "la page n'a pas confirmé la phrase") }
     }
     private var nBuf = ""
     private var nPieces = 0
@@ -288,12 +319,13 @@ class VoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListener
 
     fun onAck() { ackPending = false; ackText = null; h.removeCallbacks(ackCheck) }
 
-    fun onPong() { if (native) handback() }
+    fun onPong() { if (native && screenOn()) handback() }      // écran éteint : on garde la main (la page, même vivante, est ralentie)
 
-    private fun takeover(first: String?) {
+    private fun takeover(first: String?, why: String = "") {
         if (native) return
-        if (Brain.parseCfg(cfgJson).isEmpty()) return      // pas de clés connues : rien à faire sans la page
+        if (Brain.parseCfg(cfgJson).isEmpty()) { logEv("relais impossible : aucune clé IA transmise par la page (" + why + ")"); return }
         native = true
+        logEv("RELAIS pris par le service : " + why + (if (VoskEngine.model != null) " [Vosk prêt]" else " [Vosk absent : " + (VoskEngine.failed ?: "chargement…") + "]"))
         ackPending = false; h.removeCallbacks(ackCheck)
         try { tts?.stop() } catch (_: Exception) {}
         nBuf = ""; nPieces = 0; nErrs = 0
@@ -302,7 +334,9 @@ class VoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListener
 
     /** La page répond de nouveau : on lui rend la main et on débloque ses attentes. */
     private fun handback() {
+        logEv("relais rendu à la page")
         native = false
+        VoskEngine.stop()
         h.removeCallbacks(graceStop); h.removeCallbacks(nGuard)
         try { sr?.cancel() } catch (_: Exception) {}
         try { tts?.stop() } catch (_: Exception) {}
@@ -312,7 +346,27 @@ class VoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListener
 
     private fun nListen(cont: Boolean) {
         if (!native) return
+        if (VoskEngine.model != null) { nVoskListen(); return }     // moteur hors ligne : marche écran verrouillé
         listen(NLANG, if (cont) 2200L else 0L)
+    }
+
+    private fun nVoskListen() {
+        try { sr?.cancel() } catch (_: Exception) {}
+        muteBeep(false)
+        VoskEngine.listen(h, 2200L) { text, err ->
+            if (native) {
+                if (text != null) {
+                    nErrs = 0
+                    logEv("entendu (Vosk) : " + text.take(60))
+                    nBuf = (nBuf + " " + text).trim()
+                    nFinalize()
+                } else {
+                    logEv("Vosk sans texte : " + err)
+                    nErrs = minOf(nErrs + 1, 8)
+                    nLater(if (err == "audio-capture") minOf(1500L * nErrs, 8000L) else 500L)
+                }
+            }
+        }
     }
 
     private fun nLater(ms: Long) { h.postDelayed({ if (native) nListen(false) }, ms) }
@@ -358,6 +412,7 @@ class VoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListener
 
     private fun nAnswered(q: String, v: String?) {
         if (!native) return
+        logEv("IA : " + (v ?: "aucune réponse") + " pour « " + q.take(40) + " »")
         if (v == null) {
             try {
                 val vib = getSystemService(Vibrator::class.java)
@@ -379,7 +434,9 @@ class VoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListener
     }
 
     private fun shutdown() {
+        logEv("service arrêté")
         native = false
+        VoskEngine.stop()
         convOn = false
         h.removeCallbacks(watch)
         h.removeCallbacks(nGuard)
@@ -393,6 +450,8 @@ class VoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListener
     }
 
     override fun onDestroy() {
+        try { unregisterReceiver(screenRx) } catch (_: Exception) {}
+        VoskEngine.stop()
         convOn = false
         h.removeCallbacks(watch)
         focus(false)

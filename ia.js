@@ -291,36 +291,50 @@ Réfléchis à la réglementation italienne et européenne en vigueur et choisis
      Deux tentatives par fournisseur : réponse complète, puis réponse forcée si le verdict n'est pas exploitable. */
   Ia.free = async function (text, mcq, o = {}) {
     if (!Ia.ready()) return null;
+    const provs = [Ia.cfg, Ia.cfg2].filter(Boolean);
+    const HEDGE = o.hedge == null ? 5000 : o.hedge;     // le 2e fournisseur est lancé en parallèle si le 1er n'a pas répondu après ce délai (ou plus tôt s'il échoue)
     const errs = [];
     let keep = null;
-    for (const c of [Ia.cfg, Ia.cfg2].filter(Boolean)) {
+    /* un fournisseur : { res } (verdict exploitable ou « other ») ou lève une erreur */
+    const one = async (c) => {
       const ctrl = new AbortController(), timer = setTimeout(() => ctrl.abort(), o.timeout || 30000);
       try {
-        const mk = (sys, extra) => ({ model: c.model, temperature: 0, max_tokens: 800,
+        const mk = (sys, extra) => ({ model: c.model, temperature: 0, max_tokens: 1024, reasoning_effort: "low",
           messages: [{ role: "system", content: sys }, { role: "user", content: text }], response_format: { type: "json_object" }, ...extra });
         const go = async (body) => {
           try { return await call(c, body, ctrl.signal); }
-          catch (e) { if (e.status !== 400) throw e; delete body.response_format; return await call(c, body, ctrl.signal); }
+          catch (e) { if (e.status !== 400) throw e; delete body.response_format; delete body.reasoning_effort; return await call(c, body, ctrl.signal); }
         };
         const data = await go(mk(freePrompt(o.subject)));
         const j = parseJson(data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content);
         const txt = j && typeof j.risposta === "string" ? j.risposta.trim() : "";
-        let v = j ? parseVerdict(j.verdetto, mcq) : "other";
         if (!j) throw new Error("réponse illisible");
+        let v = parseVerdict(j.verdetto, mcq);
         if (v === "other") {                       // verdict inexploitable (altro, numéro hors choix…) : on force un choix
           const d2 = await go(mk(forcedPrompt(mcq ? mcq.opts.length : 0)));
           const j2 = parseJson(d2.choices && d2.choices[0] && d2.choices[0].message && d2.choices[0].message.content);
           if (j2) v = parseVerdict(j2.verdetto, mcq);
         }
         if (v !== "other" && mcq == null && typeof v === "number" && v > 5) v = "other";
-        const res = { v, text: (txt || "").slice(0, 600), via: c.label || c.model };
-        if (v !== "other") { Ia.lastFree = errs.length ? "secours utilisé" : ""; return res; }
-        keep = keep || res; errs.push((c.label || c.model) + " : verdict inexploitable");
-      } catch (e) { errs.push((c.label || c.model) + " : " + (e.name === "AbortError" ? "délai dépassé" : e.message)); }
-      finally { clearTimeout(timer); }
-    }
-    Ia.lastFree = errs.join(" ; ");
-    return keep;     // verdict « other » : l'appli passera à la base
+        return { v, text: (txt || "").slice(0, 600), via: c.label || c.model };
+      } finally { clearTimeout(timer); }
+    };
+    return await new Promise((resolve) => {
+      let done = false, pending = provs.length, started = 0;
+      const finish = (r) => { if (done) return; done = true; Ia.lastFree = r && r.v !== "other" ? (errs.length ? "secours utilisé" : "") : errs.join(" ; "); resolve(r && r.v !== "other" ? r : keep); };
+      const launch = (i) => {
+        if (done || i >= provs.length || i < started) return;
+        started = i + 1;
+        const c = provs[i];
+        one(c).then((res) => {
+          if (res.v !== "other") return finish(res);
+          keep = keep || res; errs.push((c.label || c.model) + " : verdict inexploitable");
+        }, (e) => { errs.push((c.label || c.model) + " : " + (e.name === "AbortError" ? "délai dépassé" : e.message)); })
+          .then(() => { if (done) return; pending--; if (started < provs.length) launch(started); if (pending <= 0) finish(null); });
+      };
+      launch(0);
+      if (provs.length > 1) setTimeout(() => launch(1), HEDGE);
+    });
   };
   Ia.parseVerdict = parseVerdict;
 

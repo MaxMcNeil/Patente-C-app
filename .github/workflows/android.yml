@@ -16,6 +16,13 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: 8.9
+      - name: Modèle vocal Vosk italien (hors ligne, embarqué dans l'APK)
+        run: |
+          mkdir -p android/app/src/main/assets
+          curl -fL -o m.zip https://alphacephei.com/vosk/models/vosk-model-small-it-0.22.zip
+          unzip -q m.zip
+          mv vosk-model-small-it-0.22 android/app/src/main/assets/model-it
+          cat /proc/sys/kernel/random/uuid > android/app/src/main/assets/model-it/uuid
       - name: Compilation
         working-directory: android
         run: gradle assembleDebug --no-daemon

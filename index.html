@@ -101,6 +101,8 @@ summary{cursor:pointer;font-weight:600}
       <textarea id="cfgBox" rows="2" placeholder="Colle ici la config copiée depuis l'autre appli (Chrome → APK)"></textarea>
       <div><button type="button" id="cfgPaste" class="btn">Appliquer la config collée</button></div>
       <p class="sub" id="cfgmsg"></p>
+      <div><button type="button" id="logBtn" class="btn">Journal du service (diagnostic écran verrouillé)</button></div>
+      <textarea id="logBox" rows="8" readonly placeholder="Appuie sur le bouton ci-dessus : les derniers événements du service s'affichent ici."></textarea>
       <label class="chk"><input type="checkbox" id="strict"> Mode strict : ne conclure qu'avec des sources officielles ou vérifiées</label>
     </div>
     <div class="row">
@@ -591,6 +593,11 @@ $("cfgPaste").onclick=()=>{
     saveCfg();iaApply();fillFields();$("cfgBox").value="";
     m.textContent="Config appliquée : IA et base renseignées. Touche « Enregistrer et synchroniser » pour charger la base."
   }catch(e){m.textContent="Config refusée : "+e.message}
+};
+$("logBtn").onclick=()=>{
+  let t="";
+  try{t=(NV&&NV.getLog)?NV.getLog():"(Journal disponible seulement dans l'appli Android installée.)"}catch(e){t="Erreur : "+e.message}
+  $("logBox").value=t||"(journal vide : lance l'écoute puis réessaie)";$("logBox").scrollTop=$("logBox").scrollHeight;
 };
 $("iaTest").onclick=async()=>{const m=$("iamsg");m.textContent="Test…";iaApply();const r=await Ia.test();m.textContent=r.msg};
 const semT=()=>{const v=parseFloat(CFG.semT||localStorage.getItem("qv_semT"));return v>=0.6&&v<=0.95?v:0.78};

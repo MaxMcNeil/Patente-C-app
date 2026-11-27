@@ -129,3 +129,9 @@ L'appli ne dit et n'affiche que **Vero**, **Falso**, ou le numéro du choix (**u
 
 ## Pas de « stop » vocal
 Il n'y a plus de commande vocale « stop ». La question est finie quand tu te tais (≈ 2,2 s ; ≈ 1,5 s pour un QCM dont toutes les options sont dites). Un « stop » parlé est ignoré (retiré en fin de question). L'arrêt se fait avec le bouton rond ou le bouton « Arrêter » de la notification.
+
+## APK v5 : écran verrouillé avec Vosk, réponses plus rapides, journal
+- **Écran verrouillé** : dès que l'écran s'éteint, le service prend le relais tout de suite (plus d'attente de 15 s) avec **Vosk** (reconnaissance hors ligne italienne, embarquée dans l'APK, comme dans le Prompteur) : il n'a besoin ni de la page web ni du moteur vocal Google. Il appelle l'IA et dit *Vero / Falso / numéro*. Au déverrouillage il rend la main à la page. Écran allumé mais page figée (autre appli au premier plan) : même relais après 15 s sans réponse.
+- **Modèle** : `vosk-model-small-it-0.22` (≈ 50 Mo) téléchargé par le workflow à la compilation ; l'APK fait donc ≈ 50 Mo. Si le téléchargement échoue, la compilation s'arrête avec une erreur claire.
+- **Vitesse** : l'IA est appelée avec un raisonnement léger (`reasoning_effort: low`) et le 2ᵉ fournisseur démarre **en parallèle** si le 1ᵉʳ n'a pas répondu après 5 s (ou tout de suite s'il échoue) : le premier verdict valide gagne (web et service).
+- **Journal** : Réglages → « Journal du service » affiche les derniers événements (écran éteint, relais pris, Vosk prêt, texte entendu, réponse IA, erreurs). Utile pour comprendre un silence.
