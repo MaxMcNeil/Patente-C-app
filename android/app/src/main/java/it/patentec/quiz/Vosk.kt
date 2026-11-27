@@ -61,17 +61,26 @@ object VoskEngine {
                 var text = ""
                 var pieces = 0
                 var lastFinal = 0L
+                var peak = 0
+                var lastDiag = System.currentTimeMillis()
+                VoiceService.logEv("Vosk : écoute démarrée")
                 while (sess == my) {
                     val n = a.read(buf, 0, buf.size)
                     if (n < 0) { err = "audio-capture"; break }
                     if (n == 0) continue
                     for (i in 0 until n) {
                         val v = buf[i].toInt()
+                        if (Math.abs(v) > peak) peak = Math.abs(v)
                         out[2 * i] = (v and 0xff).toByte()
                         out[2 * i + 1] = (v shr 8).toByte()
                     }
                     val fin = r.acceptWaveForm(out, n * 2)
                     val now = System.currentTimeMillis()
+                    if (now - lastDiag > 8000) {      // diagnostic : le micro capte-t-il vraiment du son écran verrouillé ?
+                        val pp = try { JSONObject(r.partialResult).optString("partial", "") } catch (_: Exception) { "" }
+                        VoiceService.logEv("Vosk : micro niveau max " + peak + "/32767" + (if (peak < 30) " (SILENCE TOTAL : micro coupé ?)" else "") + (if (pp.isNotEmpty()) ", partiel « " + pp.take(60) + " »" else ""))
+                        peak = 0; lastDiag = now
+                    }
                     if (fin) {
                         val t = JSONObject(r.result).optString("text", "").trim()
                         if (t.isNotEmpty()) { text = (text + " " + t).trim(); pieces++; lastFinal = now }
