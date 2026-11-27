@@ -135,3 +135,6 @@ Il n'y a plus de commande vocale « stop ». La question est finie quand tu te t
 - **Modèle** : `vosk-model-small-it-0.22` (≈ 50 Mo) téléchargé par le workflow à la compilation ; l'APK fait donc ≈ 50 Mo. Si le téléchargement échoue, la compilation s'arrête avec une erreur claire.
 - **Vitesse** : l'IA est appelée avec un raisonnement léger (`reasoning_effort: low`) et le 2ᵉ fournisseur démarre **en parallèle** si le 1ᵉʳ n'a pas répondu après 5 s (ou tout de suite s'il échoue) : le premier verdict valide gagne (web et service).
 - **Journal** : Réglages → « Journal du service » affiche les derniers événements (écran éteint, relais pris, Vosk prêt, texte entendu, réponse IA, erreurs). Utile pour comprendre un silence.
+
+## L'italien est une ligne rouge
+Tout est en italien : reconnaissance (Google `it-IT` ; Vosk `vosk-model-small-it`), voix (`it-IT`, toujours, même si l'interface est dans une autre langue), mots de réponse (*Vero, Falso, uno, due…*), questions posées à l'IA (qui raisonne sur la patente C / CQC italiennes). Garde-fou : si le téléphone n'a pas de **voix italienne**, un avertissement orange s'affiche (et le journal l'indique) — installe-la dans Réglages Android → Synthèse vocale.

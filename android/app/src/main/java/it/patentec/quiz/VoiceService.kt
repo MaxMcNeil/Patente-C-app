@@ -37,6 +37,7 @@ class VoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListener
         @Volatile var resumeFlag = false
         @Volatile var lastAlive = System.currentTimeMillis()
         @Volatile var cfgJson: String? = null
+        @Volatile var ttsItalian = true
         private val journal = ArrayDeque<String>()
         private val clock = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US)
         /** Journal de diagnostic (80 derniers événements), lisible dans Réglages. */
@@ -155,6 +156,13 @@ class VoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListener
 
     override fun onInit(status: Int) {
         ttsReady = status == TextToSpeech.SUCCESS
+        // Ligne rouge : tout est dit en italien. Si le téléphone n'a pas de voix italienne, on le signale tout de suite.
+        try {
+            val r = tts?.isLanguageAvailable(Locale.ITALY) ?: TextToSpeech.LANG_NOT_SUPPORTED
+            ttsItalian = r >= TextToSpeech.LANG_AVAILABLE
+            logEv("voix italienne : " + (if (ttsItalian) "disponible" else "ABSENTE (code " + r + ")"))
+            if (!ttsItalian) js("window.__nv&&window.__nv.warn&&window.__nv.warn('Voix italienne absente : Réglages Android → Synthèse vocale → installer l\\'italien, sinon les réponses seront dites avec une autre langue.')")
+        } catch (_: Exception) {}
         tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
             override fun onStart(id: String?) {}
             override fun onDone(id: String?) { focus(false); h.post { if (native) nAfterSpeak() else js("window.__nv&&window.__nv.spoken&&window.__nv.spoken()") } }
@@ -247,7 +255,7 @@ class VoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListener
         val t = tts
         if (t == null || !ttsReady) { pending = Pair(text, lang); return }
         if (text.isBlank()) { js("window.__nv&&window.__nv.spoken&&window.__nv.spoken()"); return }
-        try { t.language = Locale.forLanguageTag(lang) } catch (_: Exception) {}
+        try { val rl = t.setLanguage(Locale.forLanguageTag(lang)); if (rl < TextToSpeech.LANG_AVAILABLE) logEv("voix : langue " + lang + " non disponible (code " + rl + ")") } catch (_: Exception) {}
         focus(true)
         t.speak(text.take(3500), TextToSpeech.QUEUE_FLUSH, null, "u" + System.nanoTime())
     }

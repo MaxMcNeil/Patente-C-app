@@ -203,7 +203,17 @@ const kbKey=()=>"kb:"+(CFG.active||"demo"),mineKey=()=>"mine:"+(CFG.active||"dem
 
 let LASTSAY=Promise.resolve();
 const NV=window.NativeVoice||null;                 // présent seulement dans l'appli Android (voir android/)
-window.__nv={nat:(q,v)=>{try{const i=NUMW.indexOf(v);$("res").hidden=false;$("res").innerHTML=`<div class="heard">« ${esc(q)} »</div><div class="verdict ${v==="Falso"?"ko":"ok"}">${esc(i>=0?String(i+1):v)}</div><details class="det"><summary>Dettagli</summary><p class="sub">Réponse donnée par le service (page en veille) — sans la base.</p></details>`}catch(e){}},ping:()=>{try{NV&&NV.alive&&NV.alive()}catch(e){}},heard:null,spoken:null,stopped:()=>{if(typeof CONV!=="undefined"&&CONV)stopConv(true)}};
+window.__nv={warn:m=>{try{setConv(m);const b=$("convmsg");if(b)b.style.color="#ffb74d"}catch(e){}},nat:(q,v)=>{try{const i=NUMW.indexOf(v);$("res").hidden=false;$("res").innerHTML=`<div class="heard">« ${esc(q)} »</div><div class="verdict ${v==="Falso"?"ko":"ok"}">${esc(i>=0?String(i+1):v)}</div><details class="det"><summary>Dettagli</summary><p class="sub">Réponse donnée par le service (page en veille) — sans la base.</p></details>`}catch(e){}},ping:()=>{try{NV&&NV.alive&&NV.alive()}catch(e){}},heard:null,spoken:null,stopped:()=>{if(typeof CONV!=="undefined"&&CONV)stopConv(true)}};
+/* Ligne rouge : tout est dit en italien. On vérifie qu'une voix italienne existe et on prévient sinon. */
+function checkItalianVoice(){
+  try{
+    if(NV)return;                                         // APK : le service fait sa propre vérification
+    if(!window.speechSynthesis||!speechSynthesis.getVoices)return;
+    const v=speechSynthesis.getVoices();
+    if(v.length&&!v.some(x=>/^it/i.test(x.lang)))window.__nv.warn("Voix italienne absente sur ce téléphone : installe-la (Réglages Android → Synthèse vocale), sinon les réponses ne seront pas dites en italien.");
+  }catch(e){}
+}
+try{if(window.speechSynthesis){speechSynthesis.addEventListener&&speechSynthesis.addEventListener("voiceschanged",checkItalianVoice);setTimeout(checkItalianVoice,1500)}}catch(e){}
 let LASTSPOKEN="",LASTSPOKENAT=0,LASTQ="",LASTQAT=0;
 function say(t){
   if(t){LASTSPOKEN=String(t);LASTSPOKENAT=Date.now()}

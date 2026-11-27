@@ -97,6 +97,7 @@ class Bridge(private val ctx: Context) {
     @JavascriptInterface fun speak(text: String, lang: String) { VoiceService.cmd(ctx, "speak", lang, text) }
     /** Battement de cœur : la page répond au « ping » du service ; sans réponse, le service recharge la page. */
     @JavascriptInterface fun alive() { VoiceService.alive() }
+    @JavascriptInterface fun ttsItalian(): Boolean = VoiceService.ttsItalian
     @JavascriptInterface fun getLog(): String = VoiceService.journalText()
     @JavascriptInterface fun ack() { VoiceService.ack() }
     @JavascriptInterface fun config(json: String) { VoiceService.setConfig(ctx, json) }
