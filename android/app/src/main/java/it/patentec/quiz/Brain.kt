@@ -161,7 +161,10 @@ object Brain {
     }
 
     /** Verdict brut du modèle -> mot à prononcer, ou null. */
+    private val UNCLEAR = Regex("non (è|e) chiar|non chiara|frase completa|fornisci|specifica a cui|non (ho|riesco|posso)|impossibile (rispondere|determinare)|domanda incompleta|testo incompleto|troppo (breve|vago)", RegexOption.IGNORE_CASE)
     fun verdict(content: String): String? {
+        val ri = Regex("\"risposta\"\\s*:\\s*\"([^\"]*)").find(content)
+        if (ri != null && UNCLEAR.containsMatchIn(ri.groupValues[1])) return null
         var r = content.trim()
         val m = Regex("\"verdetto\"\\s*:\\s*\"?([^\",}\\s]+)").find(r)
         if (m != null) r = m.groupValues[1]

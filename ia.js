@@ -310,6 +310,8 @@ Réfléchis à la réglementation italienne et européenne en vigueur et choisis
         const txt = j && typeof j.risposta === "string" ? j.risposta.trim() : "";
         if (!j) throw new Error("réponse illisible");
         let v = parseVerdict(j.verdetto, mcq);
+        const UNCLEAR = /non (è|e) chiar|non chiara|frase completa|fornisci|specifica a cui|non (ho|riesco|posso)|impossibile (rispondere|determinare)|domanda incompleta|testo incompleto|troppo (breve|vago)/i;
+        if (UNCLEAR.test(txt)) return { v: "other", text: "", via: c.label || c.model };   // l'IA dit elle-même qu'elle n'a pas compris : jamais de Vero/Falso inventé
         if (v === "other") {                       // verdict inexploitable (altro, numéro hors choix…) : on force un choix
           const d2 = await go(mk(forcedPrompt(mcq ? mcq.opts.length : 0)));
           const j2 = parseJson(d2.choices && d2.choices[0] && d2.choices[0].message && d2.choices[0].message.content);
