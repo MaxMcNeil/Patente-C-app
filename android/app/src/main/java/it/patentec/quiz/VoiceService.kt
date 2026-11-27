@@ -283,6 +283,7 @@ class VoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListener
     private val NLANG = "it-IT"
     private val ANS = setOf("vero", "falso", "uno", "due", "tre", "quattro", "cinque", "sei")
     private val STOPRE = Regex("^\\W*(stop|basta|ferma|fermati|fermo|termina|esci|fine|smetti|chiudi)\\b", RegexOption.IGNORE_CASE)
+    private val ENDRE = Regex("[\\s,.;:!?-]*\\b(stop|basta|fine)\\b[\\s.!?]*$", RegexOption.IGNORE_CASE)
     private val nGuard = Runnable { if (native) nAfterSpeak() }
 
     fun onAck() { ackPending = false; ackText = null; h.removeCallbacks(ackCheck) }
@@ -337,13 +338,16 @@ class VoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListener
     }
 
     private fun nFinalize() {
-        val q = nBuf.trim()
+        var q = nBuf.trim()
         nBuf = ""; nPieces = 0
         if (q.isEmpty()) { nListen(false); return }
-        if (q.split(Regex("\\s+")).size <= 3 && STOPRE.containsMatchIn(q)) {
+        // « stop » dit seul arrête ; en fin de question ce n'est qu'un mot de fin : on l'enlève et on répond
+        if (Brain.norm(q).split(" ").size <= 1 && STOPRE.containsMatchIn(q)) {
             js("window.__nv&&window.__nv.stopped&&window.__nv.stopped()")
             native = false; shutdown(); return
         }
+        q = ENDRE.replace(q, "").trim()
+        if (q.isEmpty()) { nLater(300); return }
         val n = Brain.norm(q)
         val now = System.currentTimeMillis()
         val echo = (now - nLastSpokenAt < 9000 && n.split(" ").all { it in ANS }) || (now - nLastQAt < 8000 && n == nLastQ)

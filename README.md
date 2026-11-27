@@ -126,3 +126,6 @@ L'appli ne dit et n'affiche que **Vero**, **Falso**, ou le numéro du choix (**u
 - **Écran verrouillé / page figée** : le service interroge la page toutes les 5 s. Sans réponse pendant 15 s, ou si elle ne confirme pas la réception d'une phrase sous 3,5 s, **le service prend le relais seul** : il écoute (fusion des pauses, « stop », anti-écho), appelle Gemini puis Groq, et dit uniquement *Vero*, *Falso* ou le numéro en italien. Sans réponse fiable : silence + vibration. Quand la page répond de nouveau, il lui rend la main. En relais, la base n'est pas consultée (seule l'IA répond).
 - **Clés** : la page les transmet au service (mémorisées sur le téléphone). Les clés doivent donc être renseignées dans l'APK.
 - **Copier / coller la config** : Réglages → IA : « Copier ma config » dans Chrome, puis « Appliquer la config collée » dans l'APK (clés IA, dépôt, jeton, branche). Le code contient tes clés : ne le partage pas.
+
+## « stop »
+« stop » dit **seul** arrête l'écoute. Dit à la fin d'une question (« … 2 m 50 stop »), c'est un simple mot de fin : il est retiré et la question est posée. Fin de question = silence (2,2 s). Arrêt aussi par le bouton rond ou le bouton « Arrêter » de la notification.

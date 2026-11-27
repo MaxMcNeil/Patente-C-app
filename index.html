@@ -475,7 +475,7 @@ async function convLoop(){
   let errs=0,bad=0;
   while(CONV){
     if(document.hidden&&!NV){setConv("En pause : écran verrouillé ou appli en arrière-plan. Reviens sur l'appli pour reprendre.");await waitVisible();continue}
-    setConv("Je t'écoute… (dis « stop » pour arrêter)");
+    setConv("Je t'écoute… (touche le bouton pour arrêter)");
     const t0=Date.now(),heard=await listenOnce();
     if(!CONV)break;
     if(RECERR==="not-allowed"||RECERR==="service-not-allowed"){setConv("Micro refusé : autorise-le dans Chrome (cadenas de la barre d'adresse).");return stopConv(true)}
@@ -485,14 +485,17 @@ async function convLoop(){
     let said=heard.trim();
     // pause courte au milieu de la question : on attend la suite (jusqu'à 10 morceaux) avant de répondre
     for(let k=0;k<10&&CONV;k++){
-      setConv("Je t'écoute encore… (dis « stop » pour arrêter)");
+      setConv("Je t'écoute encore… (touche le bouton pour arrêter)");
       const more=await listenOnce(GRACE);
       if(!CONV)break;
       if(!more)break;
       said+=" "+more.trim();
     }
     if(!CONV)break;
-    if(STOPW.test(said)&&said.split(/\s+/).length<=3){return stopConv(true)}
+    // « stop » dit SEUL arrête l'écoute ; dit à la fin d'une question (« …2 m 50 stop ») ce n'est qu'un mot de fin : on l'enlève et on répond
+    if(STOPW.test(said)&&said.replace(/[^\p{L}\p{N}]+/gu," ").trim().split(/\s+/).length<=1){return stopConv(true)}
+    said=said.replace(/[\s,.;:!?-]*\b(stop|basta|fine)\b[\s.!?]*$/i,"").trim();
+    if(!said){await nsleep(300);continue}
     if(isEcho(said)){setConv("Je t'écoute… (écho ignoré)");await nsleep(500);continue}   // l'appli s'était entendue elle-même
     LASTQ=sameTxt(said);LASTQAT=Date.now();
     $("txt").value=said;setConv("Je cherche la réponse…");
