@@ -38,6 +38,13 @@ class VoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListener
         @Volatile var lastAlive = System.currentTimeMillis()
         @Volatile var cfgJson: String? = null
         @Volatile var ttsItalian = true
+        /** Vrai tant que l'écran de l'appli est visible. Hors de l'appli, le moteur vocal Google n'entend rien (erreur 7) : c'est Vosk, dans le service, qui écoute. */
+        @Volatile var fg = true
+        fun appBackground() {
+            fg = false
+            val s = inst
+            if (s != null) s.h.post { if (convOn && !s.native) s.takeover(null, "appli passée en arrière-plan") }
+        }
         private val journal = ArrayDeque<String>()
         private val clock = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US)
         /** Journal de diagnostic (80 derniers événements), lisible dans Réglages. */
@@ -363,7 +370,7 @@ class VoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListener
 
     fun onAck() { ackPending = false; ackText = null; h.removeCallbacks(ackCheck) }
 
-    fun onPong() { if (native && screenOn()) handback() }      // écran éteint : on garde la main (la page, même vivante, est ralentie)
+    fun onPong() { if (native && screenOn() && fg) handback() }      // écran éteint : on garde la main (la page, même vivante, est ralentie)
 
     private fun takeover(first: String?, why: String = "") {
         if (native) return
