@@ -404,7 +404,7 @@ class VoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListener
     private fun nVoskListen() {
         try { sr?.cancel() } catch (_: Exception) {}
         muteBeep(false)
-        VoskEngine.listen(h, 2200L) { text, err ->
+        VoskEngine.listen(h, { t -> Brain.graceFor(t) }) { text, err ->
             if (native) {
                 if (text != null) {
                     nErrs = 0
@@ -448,7 +448,7 @@ class VoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListener
         if (q.isEmpty()) { nListen(false); return }
         // pas de commande vocale « stop » : un « stop » parlé est du bruit, la question est finie quand on se tait
         q = ENDRE.replace(q, "").trim()
-        if (q.isEmpty() || Brain.norm(q).split(" ").size < 3 || (Brain.norm(q).split(" ").size <= 1 && STOPRE.containsMatchIn(q))) { nLater(300); return }
+        if (q.isEmpty() || Brain.fragment(q) || (Brain.norm(q).split(" ").size <= 1 && STOPRE.containsMatchIn(q))) { nLater(300); return }
         val n = Brain.norm(q)
         val now = System.currentTimeMillis()
         val echo = (now - nLastSpokenAt < 9000 && n.split(" ").all { it in ANS }) || (now - nLastQAt < 8000 && n == nLastQ)

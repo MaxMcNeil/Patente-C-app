@@ -57,6 +57,7 @@ object Brain {
         "L'utilisateur parle à voix haute, avec des mots mal transcrits : comprends le sens. " +
         "Le texte vient de la reconnaissance vocale et peut contenir des mots mal reconnus (ex. « pizza » pour « larghezza », « john » pour « di un ») : remplace mentalement chaque mot incohérent par le mot italien le plus probable dans le contexte de la patente C, mais ne modifie JAMAIS un nombre, une unité ni une négation. " +
         "Vocabulaire : « mezzo » = veicolo ; « mezzo lordo » ou « mezzo pesante » = veicolo pesante (camion). Pour toute valeur chiffrée (mètres, tonnes, km/h, heures, minutes), compare-la EXACTEMENT à la limite légale en vigueur : une valeur différente de la limite, même de peu, rend l'affirmation fausse. " +
+        "Termes fréquents mal reconnus : « attacchi grafica/attacco grafico » = tachigrafo / carta tachigrafica, « ci ci ci » = CQC, « a di erre » = ADR. " +
         "Un numéro placé AVANT l'énoncé (« domanda 12 », « n° 3 ») est le numéro de la question, PAS une réponse : ignore-le. " +
         "Si c'est une affirmation, choisis vero ou falso. Si c'est un QCM avec des choix numérotés 1, 2, 3… (ou A, B, C = 1, 2, 3), donne le numéro du bon choix. " +
         "Réponds uniquement par un objet JSON {\"verdetto\":\"vero\"} ou {\"verdetto\":\"falso\"} ou {\"verdetto\":\"2\"}. Choisis toujours la réponse la plus probable ; n'invente jamais de chiffre."
@@ -87,6 +88,52 @@ object Brain {
         return result.get()
     }
 
+    private fun forced(n: Int): String =
+        "Tu es un instructeur expert de la patente C italienne (CQC, trasporto merci). La question suivante est un QCM avec exactement " + n +
+        " réponses numérotées (ou lettrées A, B, C… = 1, 2, 3…). Le texte vient de la reconnaissance vocale : corrige mentalement les mots mal reconnus, mais ne change aucun nombre. " +
+        "Choisis la bonne réponse selon le code de la route italien et le règlement européen en vigueur. Réponds UNIQUEMENT par {\"verdetto\":\"N\"} où N est le numéro (1 à " + n + "). Jamais vero ni falso."
+
+    private val LSEQ = listOf(setOf("a"), setOf("b", "bi"), setOf("c", "ci"), setOf("d", "di"), setOf("e"))
+    private val NSEQ = listOf(setOf("1", "uno"), setOf("2", "due"), setOf("3", "tre"), setOf("4", "quattro"), setOf("5", "cinque"))
+
+    /** Nombre de choix reconnus dans la question (0 = ce n'est pas un QCM). Lettres : au moins 2 ; numéros : au moins 3, dans l'ordre. */
+    fun mcqCount(raw: String): Int {
+        val t = norm(raw).split(" ")
+        fun count(seq: List<Set<String>>): Int {
+            var pos = -1
+            var n = 0
+            for (s in seq) {
+                var found = -1
+                for (i in pos + 2 until t.size) if (t[i] in s) { found = i; break }
+                if (found < 0) break
+                pos = found; n++
+            }
+            return n
+        }
+        val l = count(LSEQ)
+        if (l >= 2) return l
+        val n = count(NSEQ)
+        return if (n >= 3) n else 0
+    }
+
+    private val DANGL = setOf("di", "del", "dello", "della", "dei", "degli", "delle", "il", "lo", "la", "le", "i", "gli", "un", "una", "uno", "e", "o", "ma", "che", "ci", "a", "ad", "da", "in", "con", "per", "su", "tra", "fra", "n", "art", "secondo", "come", "quando", "se", "non", "è", "al", "alla", "nel", "nella", "sul", "sulla")
+    /** Phrase manifestement inachevée (trop courte ou finie sur un mot de liaison) : on n'y répond pas. */
+    fun fragment(raw: String): Boolean {
+        val t = norm(raw).split(" ").filter { it.isNotEmpty() }
+        return t.size < 4 || t.last() in DANGL
+    }
+
+    /** Pause tolérée (ms) avant de considérer la question finie, d'après ce qui a déjà été entendu. */
+    fun graceFor(raw: String): Long {
+        val t = norm(raw)
+        if (fragment(raw)) return 6500
+        if (Regex("vero o falso$|vero falso$|vera o falsa$").containsMatchIn(t)) return 1400
+        val n = mcqCount(raw)
+        if (n in 1..2) return 5500           // des choix ont commencé : il en manque
+        if (n >= 3) return 3200              // QCM presque fini : un choix peut être long, avec des pauses
+        return 3000
+    }
+
     /** Style de réponse d'après la question : « l » = choix A B C D (on répond une lettre), « n » = choix 1 2 3 (on répond un numéro). */
     fun style(raw: String): String {
         val t = norm(raw).split(" ")
@@ -112,7 +159,18 @@ object Brain {
         var eff = true
         for (attempt in 0 until 3) {
             val r = try { post(prov, text, eff) } catch (_: Exception) { return null }
-            if (r.first in 200..299) return verdict(contentOf(r.second))
+            if (r.first in 200..299) {
+                val v = verdict(contentOf(r.second))
+                val n = mcqCount(text)
+                if (n == 0) return v
+                if (v != null && v != "Vero" && v != "Falso") { val k = NUM.indexOf(v); if (k in 0 until n) return v }
+                // QCM : « Vero/Falso » ou un numéro hors choix est refusé, on force un choix parmi les N réponses
+                val r2 = try { post(prov, text, eff, forced(n)) } catch (_: Exception) { return null }
+                if (r2.first !in 200..299) return null
+                val v2 = verdict(contentOf(r2.second)) ?: return null
+                val k2 = NUM.indexOf(v2)
+                return if (k2 in 0 until n) v2 else null
+            }
             if (r.first == 400 && eff) { eff = false; continue }
             if (r.first == 404 || r.first == 400) {
                 val m = heal(prov)
@@ -123,7 +181,7 @@ object Brain {
         return null
     }
 
-    private fun post(p: Prov, user: String, eff: Boolean): Pair<Int, String> {
+    private fun post(p: Prov, user: String, eff: Boolean, sys: String = SYSTEM): Pair<Int, String> {
         val c = URL(p.url + "/chat/completions").openConnection() as HttpURLConnection
         try {
             c.requestMethod = "POST"
@@ -133,7 +191,7 @@ object Brain {
             c.setRequestProperty("Content-Type", "application/json")
             c.setRequestProperty("Authorization", "Bearer " + p.key)
             val msgs = JSONArray()
-                .put(JSONObject().put("role", "system").put("content", SYSTEM))
+                .put(JSONObject().put("role", "system").put("content", sys))
                 .put(JSONObject().put("role", "user").put("content", user.take(4000)))
             val body = JSONObject().put("model", p.model).put("temperature", 0).put("max_tokens", 1024).put("messages", msgs)
             if (eff) body.put("reasoning_effort", "low")

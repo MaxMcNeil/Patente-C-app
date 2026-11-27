@@ -36,7 +36,7 @@ object VoskEngine {
 
     /** Écoute UNE question. Les morceaux séparés par une pause plus courte que graceMs sont fusionnés.
      *  onDone(texte, erreur) est appelé sur le thread principal : texte null + erreur si rien d'exploitable. */
-    fun listen(h: Handler, graceMs: Long, onDone: (String?, String) -> Unit) {
+    fun listen(h: Handler, graceOf: (String) -> Long, onDone: (String?, String) -> Unit) {
         val m = model
         if (m == null) { onDone(null, "nomodel"); return }
         val my = ++sess
@@ -88,7 +88,7 @@ object VoskEngine {
                         val pt = JSONObject(r.partialResult).optString("partial", "").trim()
                         if (pt.isNotEmpty() && text.isNotEmpty()) lastFinal = now      // il reparle : on repousse la fin
                     }
-                    if (text.isNotEmpty() && (now - lastFinal > graceMs || pieces >= 10)) { result = text; break }
+                    if (text.isNotEmpty() && (now - lastFinal > graceOf(text) || pieces >= 10)) { result = text; break }
                 }
             } catch (e: Throwable) {
                 if (err.isEmpty()) err = "error"
