@@ -604,7 +604,9 @@ $("cfgPaste").onclick=()=>{
     m.textContent="Config appliquée : IA et base renseignées. Touche « Enregistrer et synchroniser » pour charger la base."
   }catch(e){m.textContent="Config refusée : "+e.message}
 };
+let logTimer=null;
 $("logBtn").onclick=()=>{
+  if(!logTimer)logTimer=setInterval(()=>{try{if(NV&&NV.getLog){const b=$("logBox");const v=NV.getLog();if(v&&v!==b.value){b.value=v;b.scrollTop=b.scrollHeight}}}catch(e){}},2000);
   let t="";
   try{t=(NV&&NV.getLog)?NV.getLog():"(Journal disponible seulement dans l'appli Android installée.)"}catch(e){t="Erreur : "+e.message}
   $("logBox").value=t||"(journal vide : lance l'écoute puis réessaie)";$("logBox").scrollTop=$("logBox").scrollHeight;

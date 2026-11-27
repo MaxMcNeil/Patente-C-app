@@ -89,6 +89,7 @@ class MainActivity : Activity() {
 
 /** Pont JavaScript : window.NativeVoice dans l'appli web. */
 class Bridge(private val ctx: Context) {
+    init { VoiceService.initLog(ctx) }
     private val mh = Handler(Looper.getMainLooper())
     /** Attente pilotée par le natif : les minuteries JavaScript sont ralenties quand l'appli est en arrière-plan, pas celle-ci. */
     @JavascriptInterface fun sleep(ms: Int) { mh.postDelayed({ VoiceService.js("window.__nv&&window.__nv.slept&&window.__nv.slept()") }, ms.toLong()) }

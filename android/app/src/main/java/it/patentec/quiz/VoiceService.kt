@@ -41,11 +41,26 @@ class VoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListener
         private val journal = ArrayDeque<String>()
         private val clock = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US)
         /** Journal de diagnostic (80 derniers événements), lisible dans Réglages. */
+        @Volatile private var logCtx: Context? = null
+        /** Recharge le journal sauvegardé (il survit à la mort du processus) et signale un redémarrage. */
+        fun initLog(ctx: Context) {
+            if (logCtx != null) return
+            logCtx = ctx.applicationContext
+            try {
+                val old = logCtx!!.getSharedPreferences("p", 0).getString("journal", "") ?: ""
+                synchronized(journal) {
+                    if (journal.isEmpty() && old.isNotEmpty()) { old.split("\n").forEach { if (it.isNotBlank()) journal.addLast(it) }; journal.addLast("--- l'appli a été (re)lancée ---") }
+                }
+            } catch (_: Exception) {}
+        }
         fun logEv(msg: String) {
+            val snap: String
             synchronized(journal) {
                 journal.addLast(clock.format(java.util.Date()) + " " + msg)
-                while (journal.size > 80) journal.removeFirst()
+                while (journal.size > 120) journal.removeFirst()
+                snap = journal.joinToString("\n")
             }
+            try { logCtx?.getSharedPreferences("p", 0)?.edit()?.putString("journal", snap)?.apply() } catch (_: Exception) {}
         }
         fun journalText(): String = synchronized(journal) { journal.joinToString("\n") }
         /** La page a répondu au « ping » : si le service avait pris le relais, il le rend. */
@@ -139,6 +154,7 @@ class VoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListener
     override fun onCreate() {
         super.onCreate()
         inst = this
+        initLog(this)
         lastAlive = System.currentTimeMillis()
         logEv("service démarré (Android " + android.os.Build.VERSION.SDK_INT + ", " + android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL + ")")
         try {
@@ -478,6 +494,7 @@ class VoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListener
     }
 
     override fun onDestroy() {
+        logEv("service détruit par Android ou arrêté")
         try { unregisterReceiver(screenRx) } catch (_: Exception) {}
         VoskEngine.stop()
         convOn = false
