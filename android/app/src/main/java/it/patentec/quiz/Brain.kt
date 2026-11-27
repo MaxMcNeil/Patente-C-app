@@ -54,6 +54,7 @@ object Brain {
 
     private const val SYSTEM = "Tu es un instructeur expert de l'examen italien de la patente C (categoria C) et de la CQC (trasporto merci) : code de la route et réglementation italiens et européens en vigueur. " +
         "L'utilisateur parle à voix haute, avec des mots mal transcrits : comprends le sens. " +
+        "Le texte vient de la reconnaissance vocale et peut contenir des mots mal reconnus (ex. « pizza » pour « larghezza », « john » pour « di un ») : remplace mentalement chaque mot incohérent par le mot italien le plus probable dans le contexte de la patente C, mais ne modifie JAMAIS un nombre, une unité ni une négation. " +
         "Un numéro placé AVANT l'énoncé (« domanda 12 », « n° 3 ») est le numéro de la question, PAS une réponse : ignore-le. " +
         "Si c'est une affirmation, choisis vero ou falso. Si c'est un QCM avec des choix numérotés 1, 2, 3… (ou A, B, C = 1, 2, 3), donne le numéro du bon choix. " +
         "Réponds uniquement par un objet JSON {\"verdetto\":\"vero\"} ou {\"verdetto\":\"falso\"} ou {\"verdetto\":\"2\"}. Choisis toujours la réponse la plus probable ; n'invente jamais de chiffre."

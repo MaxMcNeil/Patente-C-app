@@ -151,6 +151,7 @@ class VoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListener
             val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
             wake = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "patente:voice").also { it.acquire() }
         } catch (_: Exception) {}
+        forceMute(false)
         tts = TextToSpeech(this, this)
     }
 
@@ -163,9 +164,12 @@ class VoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListener
             logEv("voix italienne : " + (if (ttsItalian) "disponible" else "ABSENTE (code " + r + ")"))
             if (!ttsItalian) js("window.__nv&&window.__nv.warn&&window.__nv.warn('Voix italienne absente : Réglages Android → Synthèse vocale → installer l\\'italien, sinon les réponses seront dites avec une autre langue.')")
         } catch (_: Exception) {}
+        try { tts?.setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()) } catch (_: Exception) {}
         tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-            override fun onStart(id: String?) {}
-            override fun onDone(id: String?) { focus(false); h.post { if (native) nAfterSpeak() else js("window.__nv&&window.__nv.spoken&&window.__nv.spoken()") } }
+            override fun onStart(id: String?) { h.post { h.removeCallbacks(silentCheck); logEv("parole : début") } }
+            override fun onStop(id: String?, interrupted: Boolean) { logEv("parole : interrompue") }
+            override fun onError(id: String?, errorCode: Int) { logEv("parole : ERREUR TTS code " + errorCode); focus(false); h.post { if (native) nAfterSpeak() else js("window.__nv&&window.__nv.spoken&&window.__nv.spoken()") } }
+            override fun onDone(id: String?) { logEv("parole : terminée"); focus(false); h.post { if (native) nAfterSpeak() else js("window.__nv&&window.__nv.spoken&&window.__nv.spoken()") } }
             @Deprecated("Deprecated in Java")
             override fun onError(id: String?) { focus(false); h.post { if (native) nAfterSpeak() else js("window.__nv&&window.__nv.spoken&&window.__nv.spoken()") } }
         })
@@ -210,10 +214,16 @@ class VoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListener
     private fun muteBeep(on: Boolean) {
         if (muted == on) return
         muted = on
+        forceMute(on)
+    }
+
+    /** Jamais le flux MUSIC (c'est celui de la voix : le couper rendait les réponses muettes). Seulement les flux de bips. */
+    private fun forceMute(on: Boolean) {
         val am = getSystemService(AudioManager::class.java)
         val d = if (on) AudioManager.ADJUST_MUTE else AudioManager.ADJUST_UNMUTE
-        for (st in intArrayOf(AudioManager.STREAM_MUSIC, AudioManager.STREAM_NOTIFICATION, AudioManager.STREAM_SYSTEM))
+        for (st in intArrayOf(AudioManager.STREAM_NOTIFICATION, AudioManager.STREAM_SYSTEM))
             try { am.adjustStreamVolume(st, d, 0) } catch (_: Exception) {}
+        if (!on) try { am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_UNMUTE, 0) } catch (_: Exception) {}
     }
 
     private var began = false
@@ -248,16 +258,26 @@ class VoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListener
         }
     }
 
+    private val silentCheck = Runnable {
+        logEv("parole : AUCUN son démarré après 4 s (moteur de synthèse vocale bloqué ?)")
+        try { getSystemService(Vibrator::class.java)?.vibrate(VibrationEffect.createOneShot(600, VibrationEffect.DEFAULT_AMPLITUDE)) } catch (_: Exception) {}
+    }
+
     private fun speak(text: String, lang: String) {
         VoskEngine.stop()
         try { sr?.cancel() } catch (_: Exception) {}
         muteBeep(false)
         val t = tts
-        if (t == null || !ttsReady) { pending = Pair(text, lang); return }
+        if (t == null || !ttsReady) { logEv("parole : moteur pas prêt, mise en attente"); pending = Pair(text, lang); return }
         if (text.isBlank()) { js("window.__nv&&window.__nv.spoken&&window.__nv.spoken()"); return }
         try { val rl = t.setLanguage(Locale.forLanguageTag(lang)); if (rl < TextToSpeech.LANG_AVAILABLE) logEv("voix : langue " + lang + " non disponible (code " + rl + ")") } catch (_: Exception) {}
         focus(true)
-        t.speak(text.take(3500), TextToSpeech.QUEUE_FLUSH, null, "u" + System.nanoTime())
+        val am = getSystemService(AudioManager::class.java)
+        logEv("parole : « " + text.take(40) + " » (volume média " + am.getStreamVolume(AudioManager.STREAM_MUSIC) + "/" + am.getStreamMaxVolume(AudioManager.STREAM_MUSIC) + (if (am.isStreamMute(AudioManager.STREAM_MUSIC)) ", MUET" else "") + ")")
+        val bp = Bundle().apply { putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, 1.0f); putInt(TextToSpeech.Engine.KEY_PARAM_STREAM, AudioManager.STREAM_MUSIC) }
+        val r = t.speak(text.take(3500), TextToSpeech.QUEUE_FLUSH, bp, "u" + System.nanoTime())
+        if (r != TextToSpeech.SUCCESS) logEv("parole : speak() refusé (code " + r + ")")
+        h.removeCallbacks(silentCheck); h.postDelayed(silentCheck, 4000)
     }
 
     private fun send(text: String?, err: String) {
@@ -365,7 +385,7 @@ class VoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListener
             if (native) {
                 if (text != null) {
                     nErrs = 0
-                    logEv("entendu (Vosk) : " + text.take(60))
+                    logEv("entendu (Vosk) : " + text.take(160))
                     nBuf = (nBuf + " " + text).trim()
                     nFinalize()
                 } else {
@@ -420,7 +440,7 @@ class VoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListener
 
     private fun nAnswered(q: String, v: String?) {
         if (!native) return
-        logEv("IA : " + (v ?: "aucune réponse") + " pour « " + q.take(40) + " »")
+        logEv("IA : " + (v ?: "aucune réponse") + " pour « " + q.take(120) + " »")
         if (v == null) {
             try {
                 val vib = getSystemService(Vibrator::class.java)
