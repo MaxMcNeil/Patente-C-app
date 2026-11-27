@@ -97,6 +97,10 @@ summary{cursor:pointer;font-weight:600}
       <input id="iaKey2" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" style="-webkit-text-security:disc">
       <div><button type="button" id="iaTest" class="btn">Tester les clés</button></div>
       <p class="sub" id="iamsg"></p>
+      <div><button type="button" id="cfgCopy" class="btn">Copier ma config (clés IA + base)</button></div>
+      <textarea id="cfgBox" rows="2" placeholder="Colle ici la config copiée depuis l'autre appli (Chrome → APK)"></textarea>
+      <div><button type="button" id="cfgPaste" class="btn">Appliquer la config collée</button></div>
+      <p class="sub" id="cfgmsg"></p>
       <label class="chk"><input type="checkbox" id="strict"> Mode strict : ne conclure qu'avec des sources officielles ou vérifiées</label>
     </div>
     <div class="row">
@@ -197,7 +201,7 @@ const kbKey=()=>"kb:"+(CFG.active||"demo"),mineKey=()=>"mine:"+(CFG.active||"dem
 
 let LASTSAY=Promise.resolve();
 const NV=window.NativeVoice||null;                 // présent seulement dans l'appli Android (voir android/)
-window.__nv={ping:()=>{try{NV&&NV.alive&&NV.alive()}catch(e){}},heard:null,spoken:null,stopped:()=>{if(typeof CONV!=="undefined"&&CONV)stopConv(true)}};
+window.__nv={nat:(q,v)=>{try{const i=NUMW.indexOf(v);$("res").hidden=false;$("res").innerHTML=`<div class="heard">« ${esc(q)} »</div><div class="verdict ${v==="Falso"?"ko":"ok"}">${esc(i>=0?String(i+1):v)}</div><details class="det"><summary>Dettagli</summary><p class="sub">Réponse donnée par le service (page en veille) — sans la base.</p></details>`}catch(e){}},ping:()=>{try{NV&&NV.alive&&NV.alive()}catch(e){}},heard:null,spoken:null,stopped:()=>{if(typeof CONV!=="undefined"&&CONV)stopConv(true)}};
 let LASTSPOKEN="",LASTSPOKENAT=0,LASTQ="",LASTQAT=0;
 function say(t){
   if(t){LASTSPOKEN=String(t);LASTSPOKENAT=Date.now()}
@@ -380,7 +384,7 @@ async function ask1(heard,my){
   if(my!==ASKN)return;
   const text=Engine.stripQNum(applyLexique(heard)).text;      // « Domanda 12 : … » : on retire le numéro de la question, seules les options comptent
   let variants=[{text}],note="";
-  const iaOn=!SAFE&&!!(CFG.ia&&CFG.ia.on&&window.Ia&&Ia.ready());
+  const iaOn=!SAFE&&!!(CFG.ia&&(CFG.ia.on||CFG.ia.answer!==false)&&window.Ia&&Ia.ready());   // clés renseignées + (IA cochée OU « l'IA répond seule » cochée) : plus de piège avec la case maître décochée
   const aiAnswers=iaOn&&CFG.ia.answer!==false;     // l'IA répond directement : inutile de lui demander aussi de reformuler (1 appel au lieu de 2)
   if(iaOn&&!aiAnswers){
     const U=await Ia.understand(text,{lang:(KB.meta&&KB.meta.langue)||lang(),subject:(KB.meta&&KB.meta.nom)||""});
@@ -441,7 +445,7 @@ let REC=null,RECERR="";
 function listenOnce(grace){
   if(NV)return new Promise(res=>{
     let done=false;RECERR="";
-    const fin=(t,e)=>{if(done)return;done=true;window.__nv.heard=null;RECERR=e||"";res(t||null)};
+    const fin=(t,e)=>{if(done)return;done=true;window.__nv.heard=null;RECERR=e||"";if(t){try{NV.ack&&NV.ack()}catch(x){}}res(t||null)};
     window.__nv.heard=fin;setTimeout(()=>fin(null,"timeout"),90000);
     try{if(grace>0&&NV.listenGrace)NV.listenGrace(LOC[lang()],grace);else NV.listen(LOC[lang()])}catch(e){fin(null,"start")}
   });
@@ -509,6 +513,7 @@ function startConv(){
   const L=(KB.meta&&KB.meta.langue)||"it";
   if(LOC[L]){$("lang").value=L;const a=active();if(a){a.lang=L;saveCfg()}}
   CONV=true;micLabel(true);
+  pushNative();
   if(NV)try{NV.active&&NV.active(true)}catch(e){}
   if(!NV)wakeLock(true);convLoop();
 }
@@ -546,14 +551,43 @@ $("strict").onchange=()=>{CFG.strict=$("strict").checked;saveCfg()};
 const IAURL={gemini:"https://generativelanguage.googleapis.com/v1beta/openai",groq:"https://api.groq.com/openai/v1"};
 function iaCfg(){CFG.ia=CFG.ia||{on:false,provider:"gemini",url:IAURL.gemini,model:"gemini-flash-latest",key:""};return CFG.ia}
 function iaBackup(){const c=iaCfg(),o=c.provider2||(c.provider==="groq"?"gemini":"groq"),P=window.Ia&&Ia.PRESETS[o];return c.key2&&P?{url:P.url,model:c.model2||P.model,key:c.key2,label:P.label}:null}
-if(window.Ia)Ia.onHeal=(c,m)=>{const x=iaCfg();if(c.label===(Ia.PRESETS[x.provider]||{}).label){x.model=m;$("iaModel").value=m;saveCfg()}else{x.model2=m;saveCfg()}};
-function iaApply(){const c=iaCfg();if(window.Ia)Ia.configure(c.on||c.key?{url:c.url,model:c.model,key:c.key,label:(Ia.PRESETS[c.provider]||{}).label}:null,iaBackup())}
+if(window.Ia)Ia.onHeal=(c,m)=>{setTimeout(pushNative,0);const x=iaCfg();if(c.label===(Ia.PRESETS[x.provider]||{}).label){x.model=m;$("iaModel").value=m;saveCfg()}else{x.model2=m;saveCfg()}};
+function iaApply(){const c=iaCfg();if(window.Ia)Ia.configure(c.on||c.key?{url:c.url,model:c.model,key:c.key,label:(Ia.PRESETS[c.provider]||{}).label}:null,iaBackup());pushNative()}
+/* appli Android : les clés des IA sont transmises au service, qui répond seul quand la page est figée (écran verrouillé) */
+function pushNative(){try{if(!NV||!NV.config||!window.Ia)return;const L=[Ia.cfg,Ia.cfg2].filter(Boolean).map(c=>({url:c.url,key:c.key,model:c.model}));NV.config(JSON.stringify(L))}catch(e){}}
 function iaFill(){const c=iaCfg();$("ia").checked=!!c.on;$("iaAns").checked=c.answer!==false;$("iaProv").value=c.provider;$("iaProv2").value=c.provider2||(c.provider==="groq"?"gemini":"groq");$("iaKey").value=c.key;$("iaKey2").value=c.key2||"";$("iaModel").value=c.model;$("iaUrl").value=c.url;iaApply()}
 $("iaAns").onchange=()=>{iaCfg().answer=$("iaAns").checked;saveCfg()};
 $("ia").onchange=()=>{iaCfg().on=$("ia").checked;saveCfg();iaApply()};
 $("iaProv").onchange=()=>{const c=iaCfg(),p=$("iaProv").value;c.provider=p;if(Ia.PRESETS[p]){c.url=Ia.PRESETS[p].url;c.model=Ia.PRESETS[p].model}saveCfg();iaFill()};
 $("iaProv2").onchange=()=>{iaCfg().provider2=$("iaProv2").value;saveCfg();iaApply()};
 for(const [id,k] of [["iaKey","key"],["iaKey2","key2"],["iaModel","model"],["iaUrl","url"]])$(id).onchange=()=>{iaCfg()[k]=$(id).value.trim();saveCfg();iaApply()};
+/* copier / coller la config entre Chrome et l'APK (leurs stockages sont séparés) : clés IA + base. Le code contient tes clés : ne le partage pas. */
+$("cfgCopy").onclick=async()=>{
+  const m=$("cfgmsg");
+  try{
+    const a=active()||{};
+    const code="PC1:"+btoa(unescape(encodeURIComponent(JSON.stringify({ia:CFG.ia||{},base:{name:a.name,repo:a.repo,branch:a.branch,token:a.token,lang:a.lang},strict:!!CFG.strict}))));
+    $("cfgBox").value=code;
+    try{await navigator.clipboard.writeText(code);m.textContent="Config copiée. Ouvre l'autre appli, colle-la dans la case et touche « Appliquer »."}
+    catch(e){$("cfgBox").select();m.textContent="Copie manuelle : le code est sélectionné dans la case, copie-le (appui long → Copier)."}
+  }catch(e){m.textContent="Impossible de copier : "+e.message}
+};
+$("cfgPaste").onclick=()=>{
+  const m=$("cfgmsg");
+  try{
+    const raw=$("cfgBox").value.trim();
+    if(!/^PC1:/.test(raw))throw new Error("code non reconnu (il doit commencer par PC1:)");
+    const o=JSON.parse(decodeURIComponent(escape(atob(raw.slice(4)))));
+    if(!o||typeof o!=="object")throw new Error("contenu illisible");
+    if(o.ia&&typeof o.ia==="object")CFG.ia=Object.assign({},CFG.ia||{},o.ia);
+    if(typeof o.strict==="boolean")CFG.strict=o.strict;
+    const b=o.base;
+    if(b&&(b.repo||b.token)){let a=active();if(!a){a={id:"p",name:"Patente C CQC",lang:"it"};CFG.bases.push(a);CFG.active=a.id}
+      for(const k of ["name","repo","branch","token","lang"])if(b[k])a[k]=b[k]}
+    saveCfg();iaApply();fillFields();$("cfgBox").value="";
+    m.textContent="Config appliquée : IA et base renseignées. Touche « Enregistrer et synchroniser » pour charger la base."
+  }catch(e){m.textContent="Config refusée : "+e.message}
+};
 $("iaTest").onclick=async()=>{const m=$("iamsg");m.textContent="Test…";iaApply();const r=await Ia.test();m.textContent=r.msg};
 const semT=()=>{const v=parseFloat(CFG.semT||localStorage.getItem("qv_semT"));return v>=0.6&&v<=0.95?v:0.78};
 $("sem").onchange=()=>{CFG.sem=$("sem").checked;saveCfg();startSem()};

@@ -1,0 +1,150 @@
+package it.patentec.quiz
+
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+
+/** Réponses natives, sans la page web : appelle Gemini / Groq (API compatible OpenAI) et renvoie
+ *  « Vero », « Falso » ou le numéro en italien (« uno », « due »…), ou null si aucune réponse fiable. */
+object Brain {
+    class Prov(val url: String, val key: String, val model: String)
+
+    private val NUM = arrayOf("uno", "due", "tre", "quattro", "cinque", "sei", "sette", "otto")
+    private val NWORD = mapOf(
+        "uno" to 1, "una" to 1, "primo" to 1, "prima" to 1, "due" to 2, "secondo" to 2, "seconda" to 2,
+        "tre" to 3, "terzo" to 3, "terza" to 3, "quattro" to 4, "quarto" to 4, "quarta" to 4,
+        "cinque" to 5, "quinto" to 5, "sei" to 6, "sesto" to 6, "one" to 1, "two" to 2, "three" to 3, "four" to 4, "five" to 5
+    )
+
+    private const val QW = "uno|due|tre|quattro|cinque|sei|sette|otto|nove|dieci|undici|dodici|tredici|quattordici|quindici|sedici|diciassette|diciotto|diciannove|venti|trenta|quaranta|cinquanta|sessanta|settanta|ottanta|novanta|cento"
+    private const val QLAB = "(?:domanda|quesito|quiz|question|numero|n[°º.]|#|esercizio|test)"
+    private val QRE = Regex("^\\s*(?:" + QLAB + "\\s*(?:" + QLAB + "\\s*)*(?:\\d{1,3}|(?:" + QW + ")(?:\\s+(?:" + QW + "))?)\\b|\\d{1,3}\\s*[.):])[\\s:.)\\-–,]*", RegexOption.IGNORE_CASE)
+    private val SPACES = Regex("\\s+")
+    private val NOTALNUM = Regex("[^\\p{L}\\p{N}]+")
+    private val BAD_MODEL = Regex("embed|tts|whisper|vision|guard|image|orpheus|audio|moderation|imagen|veo|aqa|robotics|live|transcribe|safeguard", RegexOption.IGNORE_CASE)
+
+    fun norm(s: String): String = s.lowercase().replace(NOTALNUM, " ").trim()
+
+    /** « Domanda 12 : … » -> « … » : le numéro de la question n'est pas un choix de réponse. */
+    fun stripQ(s: String): String {
+        val m = QRE.find(s) ?: return s.trim()
+        val rest = s.substring(m.value.length).trim()
+        return if (rest.split(SPACES).filter { it.isNotEmpty() }.size < 3) s.trim() else rest
+    }
+
+    fun parseCfg(json: String?): List<Prov> {
+        val out = ArrayList<Prov>()
+        try {
+            val a = JSONArray(json ?: "[]")
+            for (i in 0 until a.length()) {
+                val o = a.getJSONObject(i)
+                val u = o.optString("url")
+                val k = o.optString("key")
+                val m = o.optString("model")
+                if (u.isNotBlank() && k.isNotBlank() && m.isNotBlank()) out.add(Prov(u.trimEnd('/'), k, m))
+            }
+        } catch (_: Exception) {}
+        return out
+    }
+
+    private const val SYSTEM = "Tu es un instructeur expert de l'examen italien de la patente C (categoria C) et de la CQC (trasporto merci) : code de la route et réglementation italiens et européens en vigueur. " +
+        "L'utilisateur parle à voix haute, avec des mots mal transcrits : comprends le sens. " +
+        "Un numéro placé AVANT l'énoncé (« domanda 12 », « n° 3 ») est le numéro de la question, PAS une réponse : ignore-le. " +
+        "Si c'est une affirmation, choisis vero ou falso. Si c'est un QCM avec des choix numérotés 1, 2, 3… (ou A, B, C = 1, 2, 3), donne le numéro du bon choix. " +
+        "Réponds uniquement par un objet JSON {\"verdetto\":\"vero\"} ou {\"verdetto\":\"falso\"} ou {\"verdetto\":\"2\"}. Choisis toujours la réponse la plus probable ; n'invente jamais de chiffre."
+
+    /** Mot à dire (« Vero », « Falso », « due »…) ou null. Appel réseau : à lancer hors du thread principal. */
+    fun answer(provs: List<Prov>, raw: String): String? {
+        val text = stripQ(raw)
+        if (text.isBlank()) return null
+        for (p in provs) {
+            var prov = p
+            try {
+                var r = post(prov, text)
+                if (r.first == 404 || r.first == 400) {            // modèle retiré ou refusé : on cherche un modèle disponible
+                    val m = heal(prov)
+                    if (m != null && m != prov.model) { prov = Prov(prov.url, prov.key, m); r = post(prov, text) }
+                }
+                if (r.first in 200..299) {
+                    val w = verdict(contentOf(r.second))
+                    if (w != null) return w
+                }
+            } catch (_: Exception) {}
+        }
+        return null
+    }
+
+    private fun post(p: Prov, user: String): Pair<Int, String> {
+        val c = URL(p.url + "/chat/completions").openConnection() as HttpURLConnection
+        try {
+            c.requestMethod = "POST"
+            c.connectTimeout = 8000
+            c.readTimeout = 25000
+            c.doOutput = true
+            c.setRequestProperty("Content-Type", "application/json")
+            c.setRequestProperty("Authorization", "Bearer " + p.key)
+            val msgs = JSONArray()
+                .put(JSONObject().put("role", "system").put("content", SYSTEM))
+                .put(JSONObject().put("role", "user").put("content", user.take(4000)))
+            val body = JSONObject().put("model", p.model).put("temperature", 0).put("max_tokens", 120).put("messages", msgs)
+            c.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+            val code = c.responseCode
+            val st = if (code in 200..299) c.inputStream else c.errorStream
+            val txt = st?.bufferedReader()?.use { it.readText() } ?: ""
+            return Pair(code, txt)
+        } finally {
+            try { c.disconnect() } catch (_: Exception) {}
+        }
+    }
+
+    private fun contentOf(body: String): String =
+        try {
+            JSONObject(body).getJSONArray("choices").getJSONObject(0).getJSONObject("message").optString("content", "")
+        } catch (_: Exception) { "" }
+
+    /** Cherche un modèle texte disponible quand celui configuré n'existe plus. */
+    private fun heal(p: Prov): String? {
+        try {
+            val c = URL(p.url + "/models").openConnection() as HttpURLConnection
+            try {
+                c.connectTimeout = 8000
+                c.readTimeout = 15000
+                c.setRequestProperty("Authorization", "Bearer " + p.key)
+                if (c.responseCode !in 200..299) return null
+                val txt = c.inputStream.bufferedReader().use { it.readText() }
+                val arr = JSONObject(txt).getJSONArray("data")
+                val ids = ArrayList<String>()
+                for (i in 0 until arr.length()) {
+                    val id = arr.getJSONObject(i).optString("id").removePrefix("models/")
+                    if (id.isNotBlank() && !BAD_MODEL.containsMatchIn(id)) ids.add(id)
+                }
+                val prefer = listOf("flash-latest", "versatile", "70b", "flash", "instant", "8b")
+                for (k in prefer) {
+                    val f = ids.firstOrNull { it.contains(k, ignoreCase = true) && !it.contains("lite", ignoreCase = true) }
+                    if (f != null) return f
+                }
+                return ids.firstOrNull()
+            } finally {
+                try { c.disconnect() } catch (_: Exception) {}
+            }
+        } catch (_: Exception) { }
+        return null
+    }
+
+    /** Verdict brut du modèle -> mot à prononcer, ou null. */
+    fun verdict(content: String): String? {
+        var r = content.trim()
+        val m = Regex("\"verdetto\"\\s*:\\s*\"?([^\",}\\s]+)").find(r)
+        if (m != null) r = m.groupValues[1]
+        r = r.lowercase().replace(Regex("[.!\"'`«»]"), "").trim()
+        r = r.replace(Regex("^(risposta|answer|opzione|scelta|n°|numero)\\s*"), "")
+        if (r in setOf("vero", "true", "v", "si", "sì", "yes", "corretto", "esatto")) return "Vero"
+        if (r in setOf("falso", "false", "f", "no", "errato", "sbagliato")) return "Falso"
+        var k = -1
+        if (Regex("^[1-8]$").matches(r)) k = r.toInt() - 1
+        else if (Regex("^[a-f]$").matches(r)) k = "abcdef".indexOf(r)
+        else if (NWORD.containsKey(r)) k = NWORD[r]!! - 1
+        return if (k in 0 until NUM.size) NUM[k] else null
+    }
+}

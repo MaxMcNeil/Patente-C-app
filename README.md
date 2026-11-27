@@ -120,3 +120,9 @@ L'appli ne dit et n'affiche que **Vero**, **Falso**, ou le numéro du choix (**u
 - **Reconnaisseur bloqué** (micro pris par une autre appli) : il est recréé au prochain essai.
 - **Focus audio** : musique ou vidéo d'une autre appli baissent le son pendant la réponse.
 - **Honor / MagicOS** : Réglages → Batterie → Lancement d'applications → Patente C → Gérer manuellement → activer *Lancement automatique*, *Lancement secondaire* et *Exécution en arrière-plan* ; puis, dans les applis récentes, verrouiller la carte de l'appli (ne pas la balayer).
+
+## Réponses natives dans le service (APK v4)
+- **Cause trouvée des réponses incertaines** : la case « Utiliser une IA gratuite… » décochée coupait l'IA même avec les clés renseignées. L'IA est maintenant utilisée dès que les clés sont là et que l'une des deux cases (« IA gratuite » ou « L'IA répond seule ») est cochée.
+- **Écran verrouillé / page figée** : le service interroge la page toutes les 5 s. Sans réponse pendant 15 s, ou si elle ne confirme pas la réception d'une phrase sous 3,5 s, **le service prend le relais seul** : il écoute (fusion des pauses, « stop », anti-écho), appelle Gemini puis Groq, et dit uniquement *Vero*, *Falso* ou le numéro en italien. Sans réponse fiable : silence + vibration. Quand la page répond de nouveau, il lui rend la main. En relais, la base n'est pas consultée (seule l'IA répond).
+- **Clés** : la page les transmet au service (mémorisées sur le téléphone). Les clés doivent donc être renseignées dans l'APK.
+- **Copier / coller la config** : Réglages → IA : « Copier ma config » dans Chrome, puis « Appliquer la config collée » dans l'APK (clés IA, dépôt, jeton, branche). Le code contient tes clés : ne le partage pas.

@@ -97,9 +97,11 @@ class Bridge(private val ctx: Context) {
     @JavascriptInterface fun speak(text: String, lang: String) { VoiceService.cmd(ctx, "speak", lang, text) }
     /** Battement de cœur : la page répond au « ping » du service ; sans réponse, le service recharge la page. */
     @JavascriptInterface fun alive() { VoiceService.alive() }
+    @JavascriptInterface fun ack() { VoiceService.ack() }
+    @JavascriptInterface fun config(json: String) { VoiceService.setConfig(ctx, json) }
     /** Vrai une seule fois après un rechargement décidé par le chien de garde : la page relance alors l'écoute. */
     @JavascriptInterface fun resume(): Boolean { val r = VoiceService.resumeFlag; VoiceService.resumeFlag = false; return r }
     @JavascriptInterface fun active(on: Boolean) { VoiceService.convOn = on; if (on) VoiceService.alive() }
     @JavascriptInterface fun stop() { VoiceService.cmd(ctx, "stop", null, null) }
-    @JavascriptInterface fun version(): String = "3"
+    @JavascriptInterface fun version(): String = "4"
 }
