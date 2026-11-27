@@ -293,10 +293,13 @@ const quote=(p,extra)=>`<blockquote>${esc(p.text)}</blockquote>${srcLine(p)}${ex
 /* ---------- réponse admise : UNIQUEMENT « Vero », « Falso » ou le numéro du choix (uno, due, tre…). Rien d'autre, ni à l'écran ni à voix haute. ---------- */
 const VW={yes:"Vero",no:"Falso"};
 const isNum=v=>typeof v==="number"&&v>=0&&v<NUMW.length;
-const wordOf=v=>v==="yes"?VW.yes:v==="no"?VW.no:isNum(v)?NUMW[v]:"";
+let CURQ="";
+const LETW=["a","bi","ci","di","e","effe","gi","acca"];
+const qLetters=()=>{try{const m=Engine.parseMcq(CURQ||"");return !!(m&&m.kind==="l")}catch(e){return false}};   // choix A B C D : on répond une lettre ; choix 1 2 3 : un numéro
+const wordOf=v=>v==="yes"?VW.yes:v==="no"?VW.no:isNum(v)?(qLetters()?LETW[v]:NUMW[v]):"";
 function render(heard,v,detail,extra){
   const res=$("res");res.hidden=false;
-  const big=v==="yes"?VW.yes:v==="no"?VW.no:String(v+1);
+  const big=v==="yes"?VW.yes:v==="no"?VW.no:(qLetters()?"ABCDEFGH"[v]:String(v+1));
   const cls=v==="no"?"ko":"ok";
   res.innerHTML=`<div class="heard">« ${esc(heard)} »</div><div class="verdict ${cls}">${esc(big)}</div>`+
     (detail?`<details class="det"><summary>Dettagli</summary>${detail}</details>`:"")+(extra||"");
@@ -386,6 +389,7 @@ let ASKN=0;
 async function ask(heard){
   heard=String(heard||"").trim();
   if(!heard)return;
+  CURQ=heard;
   const my=++ASKN;                       // si une question plus récente arrive (voix puis clavier), l'ancienne réponse est abandonnée
   try{await ask1(heard,my)}
   catch(e){if(my===ASKN)noAnswer(heard,`<p class="sub">Errore interno : ${esc(e&&e.message||e)}</p>`)}

@@ -264,7 +264,7 @@ La citation doit exister telle quelle dans le passage. Langue des passages : ${L
   /* ---------- l'IA répond SEULE, avec ses connaissances (la base ne sert que de secours) ---------- */
   const freePrompt = (subject) => `Tu es un instructeur expert de l'examen italien de la patente C (patente di guida categoria C) et de la CQC (carta di qualificazione del conducente, trasporto merci)${subject && !/^\\s*patente\\s*c/i.test(subject) ? " — base : " + subject : ""} (code de la route et réglementation italiens et européens en vigueur).
 L'utilisateur parle à voix haute, souvent avec des mots à lui ou mal transcrits : comprends le sens. Réponds EN ITALIEN, de façon brève et précise.
-Le texte vient de la reconnaissance vocale et peut contenir des mots mal reconnus (ex. « pizza » pour « larghezza », « john » pour « di un ») : remplace mentalement chaque mot incohérent par le mot italien le plus probable dans le contexte de la patente C, mais ne modifie JAMAIS un nombre, une unité ni une négation. Un numéro placé AVANT l'énoncé (« domanda 12 », « n° 3 ») est le numéro de la question, PAS une réponse : ignore-le. Seuls les numéros qui précèdent les choix de réponse comptent.
+Le texte vient de la reconnaissance vocale et peut contenir des mots mal reconnus (ex. « pizza » pour « larghezza », « john » pour « di un ») : remplace mentalement chaque mot incohérent par le mot italien le plus probable dans le contexte de la patente C, mais ne modifie JAMAIS un nombre, une unité ni une négation. Vocabulaire : « mezzo » = veicolo ; « mezzo lordo » ou « mezzo pesante » = veicolo pesante (camion). Pour toute valeur chiffrée (mètres, tonnes, km/h, heures, minutes), compare-la EXACTEMENT à la limite légale en vigueur : une valeur différente de la limite, même de peu, rend l'affirmation fausse. Un numéro placé AVANT l'énoncé (« domanda 12 », « n° 3 ») est le numéro de la question, PAS une réponse : ignore-le. Seuls les numéros qui précèdent les choix de réponse comptent.
 Si c'est une affirmation : "vero" ou "falso". Si c'est un QCM avec des choix (numérotés 1, 2, 3… ou A, B, C… ; les numéros 1,2,3 correspondent à A,B,C) : le numéro du bon choix. Sinon : "altro" avec une réponse courte.
 Réponds uniquement par un objet JSON : {"verdetto":"vero"|"falso"|"1"|"2"|"3"|"4"|"5"|"6"|"altro","risposta":"1 à 3 phrases en italien qui donnent la réponse et la raison (chiffres exacts)"}
 Si tu n'es pas sûr, dis-le dans "risposta" et mets "altro". N'invente jamais un chiffre ni un article de loi.`;
@@ -292,7 +292,7 @@ Réfléchis à la réglementation italienne et européenne en vigueur et choisis
   Ia.free = async function (text, mcq, o = {}) {
     if (!Ia.ready()) return null;
     const provs = [Ia.cfg, Ia.cfg2].filter(Boolean);
-    const HEDGE = o.hedge == null ? 5000 : o.hedge;     // le 2e fournisseur est lancé en parallèle si le 1er n'a pas répondu après ce délai (ou plus tôt s'il échoue)
+  const HEDGE = o.hedge == null ? 5000 : o.hedge;     // le 2e fournisseur est lancé en parallèle si le 1er n'a pas répondu après ce délai (ou plus tôt s'il échoue)
     const errs = [];
     let keep = null;
     /* un fournisseur : { res } (verdict exploitable ou « other ») ou lève une erreur */

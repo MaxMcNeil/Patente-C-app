@@ -15,6 +15,7 @@ object Brain {
     class Prov(val url: String, val key: String, val model: String)
 
     private val NUM = arrayOf("uno", "due", "tre", "quattro", "cinque", "sei", "sette", "otto")
+    val NUMW: List<String> get() = NUM.toList()
     private val NWORD = mapOf(
         "uno" to 1, "una" to 1, "primo" to 1, "prima" to 1, "due" to 2, "secondo" to 2, "seconda" to 2,
         "tre" to 3, "terzo" to 3, "terza" to 3, "quattro" to 4, "quarto" to 4, "quarta" to 4,
@@ -55,6 +56,7 @@ object Brain {
     private const val SYSTEM = "Tu es un instructeur expert de l'examen italien de la patente C (categoria C) et de la CQC (trasporto merci) : code de la route et réglementation italiens et européens en vigueur. " +
         "L'utilisateur parle à voix haute, avec des mots mal transcrits : comprends le sens. " +
         "Le texte vient de la reconnaissance vocale et peut contenir des mots mal reconnus (ex. « pizza » pour « larghezza », « john » pour « di un ») : remplace mentalement chaque mot incohérent par le mot italien le plus probable dans le contexte de la patente C, mais ne modifie JAMAIS un nombre, une unité ni une négation. " +
+        "Vocabulaire : « mezzo » = veicolo ; « mezzo lordo » ou « mezzo pesante » = veicolo pesante (camion). Pour toute valeur chiffrée (mètres, tonnes, km/h, heures, minutes), compare-la EXACTEMENT à la limite légale en vigueur : une valeur différente de la limite, même de peu, rend l'affirmation fausse. " +
         "Un numéro placé AVANT l'énoncé (« domanda 12 », « n° 3 ») est le numéro de la question, PAS une réponse : ignore-le. " +
         "Si c'est une affirmation, choisis vero ou falso. Si c'est un QCM avec des choix numérotés 1, 2, 3… (ou A, B, C = 1, 2, 3), donne le numéro du bon choix. " +
         "Réponds uniquement par un objet JSON {\"verdetto\":\"vero\"} ou {\"verdetto\":\"falso\"} ou {\"verdetto\":\"2\"}. Choisis toujours la réponse la plus probable ; n'invente jamais de chiffre."
@@ -84,6 +86,25 @@ object Brain {
         try { latch.await(35, TimeUnit.SECONDS) } catch (_: Exception) {}
         return result.get()
     }
+
+    /** Style de réponse d'après la question : « l » = choix A B C D (on répond une lettre), « n » = choix 1 2 3 (on répond un numéro). */
+    fun style(raw: String): String {
+        val t = norm(raw).split(" ")
+        fun seqAt(sets: List<Set<String>>): Boolean {
+            var pos = -1
+            for (s in sets) {
+                var found = -1
+                for (i in pos + 2 until t.size) if (t[i] in s) { found = i; break }
+                if (found < 0) return false
+                pos = found
+            }
+            return true
+        }
+        val letters = listOf(setOf("a"), setOf("b", "bi"), setOf("c", "ci"))
+        val nums = listOf(setOf("1", "uno"), setOf("2", "due"), setOf("3", "tre"))
+        return if (seqAt(letters)) "l" else "n"
+    }
+    val LETW = arrayOf("a", "bi", "ci", "di", "e", "effe", "gi", "acca")
 
     /** Un fournisseur : au besoin on retire « reasoning_effort » (400) puis on cherche un modèle disponible (404 / 400). */
     private fun one(p: Prov, text: String): String? {

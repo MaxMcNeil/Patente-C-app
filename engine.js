@@ -188,6 +188,8 @@
     words.forEach((w, i) => {
       const m = w.match(/^\(?([a-dA-D])[).:,\-]*$/);
       if (m) return marks.push({ L: m[1].toLowerCase(), i, k: "l" });
+      const ph = { bi: "b", ci: "c", di: "d" }[w.toLowerCase().replace(/[).:,\-]+$/, "").replace(/^\(/, "")];     // lettres épelées (la reconnaissance hors ligne écrit « bi », « ci », « di »)
+      if (ph) return marks.push({ L: ph, i, k: "l" });
       const n = w.toLowerCase().replace(/[).:,\-]+$/, "").replace(/^\(/, "");
       const v = /^[1-5]$/.test(n) ? +n : NW[n];     // réponses numérotées : 1 2 3 (ou uno due tre) = a b c
       if (v) marks.push({ L: "abcde"[v - 1], i, k: "n" });
@@ -219,7 +221,7 @@
       while (tail.test(t)) t = t.replace(tail, "");
       return t.trim();
     });
-    return opts.every(Boolean) ? { q, opts } : null;
+    return opts.every(Boolean) ? { q, opts, kind: best[0].k } : null;
   }
 
   /* fenêtres d'une phrase, ou de deux phrases consécutives (légèrement pénalisées) */

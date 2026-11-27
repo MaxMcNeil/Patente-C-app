@@ -472,8 +472,12 @@ class VoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListener
             nLater(1500)
             return
         }
-        js("window.__nv&&window.__nv.nat&&window.__nv.nat(" + JSONObject.quote(q) + "," + JSONObject.quote(v) + ")")
-        speak(v, NLANG)
+        var shown = v
+        var said = v
+        val k = Brain.NUMW.indexOf(v)
+        if (k >= 0 && Brain.style(q) == "l") { shown = ("ABCDEFGH")[k].toString(); said = Brain.LETW[k] }      // QCM à lettres : on répond la lettre
+        js("window.__nv&&window.__nv.nat&&window.__nv.nat(" + JSONObject.quote(q) + "," + JSONObject.quote(shown) + ")")
+        speak(said, NLANG)
         h.removeCallbacks(nGuard)
         h.postDelayed(nGuard, 8000)
     }
