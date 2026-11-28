@@ -62,6 +62,8 @@ object VoskEngine {
                 var pieces = 0
                 var lastFinal = 0L
                 var peak = 0
+                var puntoSince = 0L
+                var lastPartial = ""
                 var lastDiag = System.currentTimeMillis()
                 VoiceService.logEv("Vosk : écoute démarrée")
                 while (sess == my) {
@@ -84,10 +86,16 @@ object VoskEngine {
                     if (fin) {
                         val t = JSONObject(r.result).optString("text", "").trim()
                         if (t.isNotEmpty()) { text = (text + " " + t).trim(); pieces++; lastFinal = now }
+                        puntoSince = 0L; lastPartial = ""
                     } else {
                         val pt = JSONObject(r.partialResult).optString("partial", "").trim()
+                        lastPartial = pt
                         if (pt.isNotEmpty() && text.isNotEmpty()) lastFinal = now      // il reparle : on repousse la fin
+                        // « punto » dit en dernier et resté stable 0,3 s : la question est finie, pas besoin d'attendre la fin du morceau
+                        if (Brain.endsPunto(pt)) { if (puntoSince == 0L) puntoSince = now } else puntoSince = 0L
                     }
+                    if (text.isNotEmpty() && Brain.endsPunto(text)) { result = text; break }
+                    if (puntoSince != 0L && now - puntoSince >= 300) { result = (text + " " + lastPartial).trim(); break }
                     if (text.isNotEmpty() && (now - lastFinal > graceOf(text) || pieces >= 10)) { result = text; break }
                 }
             } catch (e: Throwable) {

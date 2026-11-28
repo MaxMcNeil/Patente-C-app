@@ -59,33 +59,32 @@ object Brain {
         "Vocabulaire : « mezzo » = veicolo ; « mezzo lordo » ou « mezzo pesante » = veicolo pesante (camion). Pour toute valeur chiffrée (mètres, tonnes, km/h, heures, minutes), compare-la EXACTEMENT à la limite légale en vigueur : une valeur différente de la limite, même de peu, rend l'affirmation fausse. " +
         "Termes fréquents mal reconnus : « attacchi grafica/attacco grafico » = tachigrafo / carta tachigrafica, « ci ci ci » = CQC, « a di erre » = ADR. " +
         "Un numéro placé AVANT l'énoncé (« domanda 12 », « n° 3 ») est le numéro de la question, PAS une réponse : ignore-le. " +
-        "Si c'est une affirmation, choisis vero ou falso. Si c'est un QCM avec des choix numérotés 1, 2, 3… (ou A, B, C = 1, 2, 3), donne le numéro du bon choix. " +
-        "Réponds uniquement par un objet JSON {\"verdetto\":\"vero\"} ou {\"verdetto\":\"falso\"} ou {\"verdetto\":\"2\"}. Choisis toujours la réponse la plus probable ; n'invente jamais de chiffre."
+        "Tu ne réponds QUE vero ou falso : juge l'affirmation entendue ; s'il y a des choix de réponse (1, 2, 3 ou A, B, C), ignore-les. " +
+        "Réponds uniquement par un objet JSON {\"verdetto\":\"vero\"} ou {\"verdetto\":\"falso\"}. Choisis toujours la réponse la plus probable ; n'invente jamais de chiffre."
 
     /** Mot à dire (« Vero », « Falso », « due »…) ou null. Appel réseau : à lancer hors du thread principal.
      *  Le 2e fournisseur est lancé en parallèle si le 1er n'a pas répondu après 5 s (ou tout de suite s'il échoue). */
     fun answer(provs: List<Prov>, raw: String): String? {
         val text = stripQ(raw)
         if (text.isBlank() || provs.isEmpty()) return null
-        val result = AtomicReference<String?>(null)
-        val latch = CountDownLatch(1)
-        val remaining = AtomicInteger(provs.size)
-        val firstDone = CountDownLatch(1)
-        for ((i, p) in provs.withIndex()) {
-            Thread {
-                try {
-                    if (i > 0) firstDone.await(5, TimeUnit.SECONDS)
-                    if (result.get() == null) {
-                        val w = one(p, text)
-                        if (w != null) result.compareAndSet(null, w)
-                    }
-                } catch (_: Exception) {}
-                if (i == 0) firstDone.countDown()
-                if (result.get() != null || remaining.decrementAndGet() == 0) latch.countDown()
-            }.start()
+        // Éclair : toutes les IA partent EN MÊME TEMPS. La première (Gemini) fait référence : si une autre répond d'abord,
+        // on laisse 1,5 s à la référence ; passé ce délai (ou si elle est en panne), on prend la réponse disponible.
+        val q = java.util.concurrent.LinkedBlockingQueue<Pair<Int, String?>>()
+        for ((i, p) in provs.withIndex()) Thread { q.put(Pair(i, try { one(p, text) } catch (_: Exception) { null })) }.start()
+        val end = System.currentTimeMillis() + 35000
+        var deadline = end
+        var backup: String? = null
+        var got = 0
+        while (got < provs.size) {
+            val left = deadline - System.currentTimeMillis()
+            if (left <= 0) break
+            val r = q.poll(left, TimeUnit.MILLISECONDS) ?: break
+            got++
+            val v = r.second
+            if (r.first == 0) { if (v != null) return v; if (backup != null) return backup; continue }   // la référence a répondu (ou échoué)
+            if (v != null && backup == null) { backup = v; deadline = minOf(end, System.currentTimeMillis() + 1500) }
         }
-        try { latch.await(35, TimeUnit.SECONDS) } catch (_: Exception) {}
-        return result.get()
+        return backup
     }
 
     private fun forced(n: Int): String =
@@ -123,14 +122,16 @@ object Brain {
         return t.size < 4 || t.last() in DANGL
     }
 
-    /** Pause tolérée (ms) avant de considérer la question finie, d'après ce qui a déjà été entendu. */
+    private val PUNTO = Regex("[\\s,.;:!?-]*\\bpunto[\\s.!?]*$", RegexOption.IGNORE_CASE)
+    /** « punto » en fin de phrase = la question est finie : on répond tout de suite. */
+    fun endsPunto(raw: String): Boolean = PUNTO.containsMatchIn(raw.trim())
+    fun stripPunto(raw: String): String = PUNTO.replace(raw.trim(), "").trim()
+
+    /** Pause tolérée (ms) avant de considérer la question finie (sans « punto »), d'après ce qui a déjà été entendu. */
     fun graceFor(raw: String): Long {
-        val t = norm(raw)
+        if (endsPunto(raw)) return 0
         if (fragment(raw)) return 6500
-        if (Regex("vero o falso$|vero falso$|vera o falsa$").containsMatchIn(t)) return 1400
-        val n = mcqCount(raw)
-        if (n in 1..2) return 5500           // des choix ont commencé : il en manque
-        if (n >= 3) return 3200              // QCM presque fini : un choix peut être long, avec des pauses
+        if (Regex("vero o falso$|vero falso$|vera o falsa$").containsMatchIn(norm(raw))) return 1200
         return 3000
     }
 
@@ -161,15 +162,7 @@ object Brain {
             val r = try { post(prov, text, eff) } catch (_: Exception) { return null }
             if (r.first in 200..299) {
                 val v = verdict(contentOf(r.second))
-                val n = mcqCount(text)
-                if (n == 0) return v
-                if (v != null && v != "Vero" && v != "Falso") { val k = NUM.indexOf(v); if (k in 0 until n) return v }
-                // QCM : « Vero/Falso » ou un numéro hors choix est refusé, on force un choix parmi les N réponses
-                val r2 = try { post(prov, text, eff, forced(n)) } catch (_: Exception) { return null }
-                if (r2.first !in 200..299) return null
-                val v2 = verdict(contentOf(r2.second)) ?: return null
-                val k2 = NUM.indexOf(v2)
-                return if (k2 in 0 until n) v2 else null
+                return if (v == "Vero" || v == "Falso") v else null      // uniquement Vero / Falso
             }
             if (r.first == 400 && eff) { eff = false; continue }
             if (r.first == 404 || r.first == 400) {

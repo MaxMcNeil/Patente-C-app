@@ -447,7 +447,7 @@ class VoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListener
         nBuf = ""; nPieces = 0
         if (q.isEmpty()) { nListen(false); return }
         // pas de commande vocale « stop » : un « stop » parlé est du bruit, la question est finie quand on se tait
-        q = ENDRE.replace(q, "").trim()
+        q = Brain.stripPunto(ENDRE.replace(q, "").trim())
         if (q.isEmpty() || Brain.fragment(q) || (Brain.norm(q).split(" ").size <= 1 && STOPRE.containsMatchIn(q))) { nLater(300); return }
         val n = Brain.norm(q)
         val now = System.currentTimeMillis()

@@ -409,7 +409,7 @@ async function ask1(heard,my){
     else note=tr().iaoff+" ("+Ia.last+")";
   }
   if(aiAnswers){
-    const mcq=Engine.parseMcq(text);
+    const mcq=null;                                 // uniquement Vero / Falso
     const F=await Ia.free(text,mcq,{subject:(KB.meta&&KB.meta.nom)||""});
     if(my!==ASKN)return;
     if(F&&F.v!=="other"){
@@ -478,9 +478,10 @@ function listenOnce(grace){
 }
 const GRACE=2200;
 /* fin de question : un QCM dont toutes les options sont dites attend moins longtemps qu'une phrase qui pourrait continuer */
+const PUNTO=/[\s,.;:!?-]*\bpunto[\s.!?]*$/i;      // « punto » = fin de la question : réponse immédiate
 const DANGL=new Set("di del dello della dei degli delle il lo la le i gli un una uno e o ma che ci a ad da in con per su tra fra n art secondo come quando se non è".split(" "));
 function fragment(t){const w=Engine.toks(t);if(!w.length)return true;const last=String(t).trim().split(/\s+/).pop().toLowerCase().replace(/[^\p{L}\p{N}]/gu,"");return w.length<4||DANGL.has(last)}   // phrase manifestement inachevée : on laisse plus de temps
-function graceFor(t){try{if(fragment(t))return 5500;const m=Engine.parseMcq(t);if(m&&m.opts.length>=3&&m.opts[m.opts.length-1].split(/\s+/).length>=2)return 1500}catch(e){}return GRACE}   // pause tolérée au milieu d'une question avant de répondre (ms)
+function graceFor(t){try{if(PUNTO.test(t))return 0;if(fragment(t))return 5500;if(/\bvero o falso[\s.!?]*$/i.test(t))return 1000;return 2600;const m=Engine.parseMcq(t);if(m&&m.opts.length>=3&&m.opts[m.opts.length-1].split(/\s+/).length>=2)return 1500}catch(e){}return GRACE}   // pause tolérée au milieu d'une question avant de répondre (ms)
 const sameTxt=s=>Engine.toks(s).join(" ");
 /* ce que le micro vient d'entendre est-il l'écho de la réponse que l'appli vient de dire (ou la même question reprise) ? */
 function isEcho(said){
@@ -504,7 +505,7 @@ async function convLoop(){
     errs=0;bad=0;
     let said=heard.trim();
     // pause courte au milieu de la question : on attend la suite (jusqu'à 10 morceaux) avant de répondre
-    for(let k=0;k<10&&CONV;k++){
+    for(let k=0;k<10&&CONV&&!PUNTO.test(said);k++){
       setConv("Je t'écoute encore… (touche le bouton rond pour arrêter)");
       const more=await listenOnce(graceFor(said));
       if(!CONV)break;
@@ -513,7 +514,7 @@ async function convLoop(){
     }
     if(!CONV)break;
     // pas de commande vocale « stop » : un éventuel « stop » parlé est du bruit, on l'enlève ; la question est finie quand tu te tais
-    said=said.replace(/[\s,.;:!?-]*\b(stop)\b[\s.!?]*$/i,"").trim();
+    said=said.replace(PUNTO,"").replace(/[\s,.;:!?-]*\b(stop)\b[\s.!?]*$/i,"").trim();
     if(!said||STOPW.test(said)&&said.replace(/[^\p{L}\p{N}]+/gu," ").trim().split(/\s+/).length<=1){await nsleep(300);continue}
     if(isEcho(said)){setConv("Je t'écoute… (écho ignoré)");await nsleep(500);continue}   // l'appli s'était entendue elle-même
     LASTQ=sameTxt(said);LASTQAT=Date.now();
