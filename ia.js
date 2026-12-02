@@ -91,7 +91,7 @@ Réponds uniquement par un objet JSON :
 
   /* erreurs où changer de modèle peut aider (jamais pour une clé refusée : 401) */
   const modelProblem = (status, raw) =>
-    status === 404 || status === 408 || status === 429 || status === 403 || status === 500 || status === 503 ||
+    status === 404 || status === 410 || status === 408 || status === 502 || status === 429 || status === 403 || status === 500 || status === 503 ||
     (status === 400 && /model/i.test(raw) && !/response_format|json_object|json mode/i.test(raw));
 
   async function call(c, body, signal) {
