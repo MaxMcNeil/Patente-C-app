@@ -293,13 +293,14 @@ Réfléchis à la réglementation italienne et européenne en vigueur et choisis
     if (!Ia.ready()) return null;
     const provs = [Ia.cfg, Ia.cfg2].filter(Boolean);
   const HEDGE = o.hedge == null ? 5000 : o.hedge;     // le 2e fournisseur est lancé en parallèle si le 1er n'a pas répondu après ce délai (ou plus tôt s'il échoue)
+    const T0 = Date.now();
     const errs = [];
     let keep = null;
     /* un fournisseur : { res } (verdict exploitable ou « other ») ou lève une erreur */
     const one = async (c) => {
-      const ctrl = new AbortController(), timer = setTimeout(() => ctrl.abort(), o.timeout || 30000);
+      const ctrl = new AbortController(), timer = setTimeout(() => ctrl.abort(), o.timeout || CAP_MS);
       try {
-        const mk = (sys, extra) => ({ model: c.model, temperature: 0, max_tokens: 1024, reasoning_effort: "low",
+        const mk = (sys, extra) => ({ model: c.model, temperature: 0, max_tokens: 1024, reasoning_effort: c === provs[0] ? "medium" : "low",   // Gemini (référence) réfléchit plus ; le secours reste rapide
           messages: [{ role: "system", content: sys }, { role: "user", content: text }], response_format: { type: "json_object" }, ...extra });
         const go = async (body) => {
           try { return await call(c, body, ctrl.signal); }
@@ -324,7 +325,7 @@ Réfléchis à la réglementation italienne et européenne en vigueur et choisis
     };
     /* Éclair : les deux IA partent EN MÊME TEMPS. La première (Gemini) fait référence : si Groq répond d'abord, on laisse
        REF_MS à Gemini ; passé ce délai (ou si Gemini est en panne), on prend la réponse de Groq. */
-    const REF_MS = 1500;
+    const CAP_MS = 15000;     // délai maximum accordé à Gemini (référence) avant de prendre la réponse du secours
     return await new Promise((resolve) => {
       let done = false, pending = provs.length, backup = null, timer = null;
       const finish = (r) => { if (done) return; done = true; clearTimeout(timer); Ia.lastFree = r && r.v !== "other" ? (errs.length ? "secours utilisé" : "") : errs.join(" ; "); resolve(r && r.v !== "other" ? r : keep); };
@@ -333,7 +334,7 @@ Réfléchis à la réglementation italienne et européenne en vigueur et choisis
           if (done) return;
           if (res.v === "other") { keep = keep || res; errs.push((c.label || c.model) + " : verdict inexploitable"); return; }
           if (i === 0) return finish(res);                                   // la référence a répondu
-          if (!backup) { backup = res; timer = setTimeout(() => finish(backup), REF_MS); }
+          if (!backup) { backup = res; timer = setTimeout(() => finish(backup), Math.max(0, CAP_MS - (Date.now() - T0))); }
         }, (e) => { errs.push((c.label || c.model) + " : " + (e.name === "AbortError" ? "délai dépassé" : e.message)); })
           .then(() => { if (done) return; pending--; if (pending <= 0) finish(backup); else if (i === 0 && backup) finish(backup); });
       });

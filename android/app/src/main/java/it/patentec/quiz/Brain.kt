@@ -12,7 +12,7 @@ import java.util.concurrent.atomic.AtomicReference
 /** Réponses natives, sans la page web : appelle Gemini / Groq (API compatible OpenAI) et renvoie
  *  « Vero », « Falso » ou le numéro en italien (« uno », « due »…), ou null si aucune réponse fiable. */
 object Brain {
-    class Prov(val url: String, val key: String, val model: String)
+    class Prov(val url: String, val key: String, val model: String) { @Volatile var reasoning: String = "low" }
 
     private val NUM = arrayOf("uno", "due", "tre", "quattro", "cinque", "sei", "sette", "otto")
     val NUMW: List<String> get() = NUM.toList()
@@ -69,9 +69,11 @@ object Brain {
         if (text.isBlank() || provs.isEmpty()) return null
         // Éclair : toutes les IA partent EN MÊME TEMPS. La première (Gemini) fait référence : si une autre répond d'abord,
         // on laisse 1,5 s à la référence ; passé ce délai (ou si elle est en panne), on prend la réponse disponible.
+        provs[0].reasoning = "medium"         // Gemini (référence) réfléchit plus ; le secours reste rapide
+        val start = System.currentTimeMillis()
         val q = java.util.concurrent.LinkedBlockingQueue<Pair<Int, String?>>()
         for ((i, p) in provs.withIndex()) Thread { q.put(Pair(i, try { one(p, text) } catch (_: Exception) { null })) }.start()
-        val end = System.currentTimeMillis() + 35000
+        val end = start + 35000
         var deadline = end
         var backup: String? = null
         var got = 0
@@ -82,7 +84,7 @@ object Brain {
             got++
             val v = r.second
             if (r.first == 0) { if (v != null) return v; if (backup != null) return backup; continue }   // la référence a répondu (ou échoué)
-            if (v != null && backup == null) { backup = v; deadline = minOf(end, System.currentTimeMillis() + 1500) }
+            if (v != null && backup == null) { backup = v; deadline = minOf(end, maxOf(System.currentTimeMillis(), start + 15000)) }   // Gemini a 15 s au total
         }
         return backup
     }
@@ -179,7 +181,7 @@ object Brain {
         try {
             c.requestMethod = "POST"
             c.connectTimeout = 8000
-            c.readTimeout = 15000
+            c.readTimeout = 16000
             c.doOutput = true
             c.setRequestProperty("Content-Type", "application/json")
             c.setRequestProperty("Authorization", "Bearer " + p.key)
@@ -187,7 +189,7 @@ object Brain {
                 .put(JSONObject().put("role", "system").put("content", sys))
                 .put(JSONObject().put("role", "user").put("content", user.take(4000)))
             val body = JSONObject().put("model", p.model).put("temperature", 0).put("max_tokens", 1024).put("messages", msgs)
-            if (eff) body.put("reasoning_effort", "low")
+            if (eff) body.put("reasoning_effort", p.reasoning)
             c.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
             val code = c.responseCode
             val st = if (code in 200..299) c.inputStream else c.errorStream
@@ -209,7 +211,7 @@ object Brain {
             val c = URL(p.url + "/models").openConnection() as HttpURLConnection
             try {
                 c.connectTimeout = 8000
-                c.readTimeout = 15000
+                c.readTimeout = 16000
                 c.setRequestProperty("Authorization", "Bearer " + p.key)
                 if (c.responseCode !in 200..299) return null
                 val txt = c.inputStream.bufferedReader().use { it.readText() }
