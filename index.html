@@ -215,10 +215,27 @@ function checkItalianVoice(){
 }
 try{if(window.speechSynthesis){speechSynthesis.addEventListener&&speechSynthesis.addEventListener("voiceschanged",checkItalianVoice);setTimeout(checkItalianVoice,1500)}}catch(e){}
 let LASTSPOKEN="",LASTSPOKENAT=0,LASTQ="",LASTQAT=0;
+/* Réponse SILENCIEUSE (collègues, nuit) : Vero = 1 vibration, Falso = 3 vibrations, pas de réponse = 2 vibrations */
+const BUZZ={vero:[500],falso:[250,150,250,150,250],none:[200,150,200]};
+function buzz(kind){
+  const p=BUZZ[kind];if(!p)return 0;
+  try{if(NV&&NV.buzz){NV.buzz(kind)}else if(navigator.vibrate){navigator.vibrate(p)}}catch(e){}
+  return p.reduce((a,b)=>a+b,0);
+}
 function say(t){
   if(t){LASTSPOKEN=String(t);LASTSPOKENAT=Date.now()}
   LASTSAY=new Promise(res=>{
     if(!t)return res();
+    const bk=String(t).trim().toLowerCase();
+    if(BUZZ[bk]&&bk!=="none"){                          // Vero / Falso : on ne parle pas, on fait vibrer
+      if(NV&&typeof CONV!=="undefined"&&CONV){           // service : vibre et rend la main à la fin (marche écran verrouillé)
+        let done=false;const fin=()=>{if(!done){done=true;window.__nv.spoken=null;res()}};
+        window.__nv.spoken=fin;setTimeout(fin,8000);
+        try{NV.speak(t,LOC.it)}catch(e){fin()}
+        return;
+      }
+      return setTimeout(res,buzz(bk)+300);
+    }
     if(NV&&typeof CONV!=="undefined"&&CONV){            // Android : la voix passe par le service (marche écran verrouillé)
       let done=false;const fin=()=>{if(!done){done=true;window.__nv.spoken=null;res()}};
       window.__nv.spoken=fin;setTimeout(fin,45000);
@@ -309,7 +326,7 @@ function render(heard,v,detail,extra){
 function noAnswer(heard,detail){
   const res=$("res");res.hidden=false;
   res.innerHTML=`<div class="heard">« ${esc(heard)} »</div><div class="verdict wa">—</div>`+(detail?`<details class="det" open><summary>Dettagli</summary>${detail}</details>`:"");
-  try{navigator.vibrate&&navigator.vibrate([200,100,200])}catch(e){}
+  buzz("none");
   LASTSAY=Promise.resolve();
 }
 

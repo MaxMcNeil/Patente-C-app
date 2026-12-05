@@ -96,6 +96,7 @@ class Bridge(private val ctx: Context) {
     @JavascriptInterface fun sleep(ms: Int) { mh.postDelayed({ VoiceService.js("window.__nv&&window.__nv.slept&&window.__nv.slept()") }, ms.toLong()) }
     @JavascriptInterface fun listen(lang: String) { VoiceService.cmd(ctx, "listen", lang, null) }
     @JavascriptInterface fun listenGrace(lang: String, graceMs: Int) { VoiceService.cmd(ctx, "listen", lang, graceMs.toString()) }
+    @JavascriptInterface fun buzz(kind: String): Int = VoiceService.buzz(ctx, kind).toInt()
     @JavascriptInterface fun speak(text: String, lang: String) { VoiceService.cmd(ctx, "speak", lang, text) }
     /** Battement de cœur : la page répond au « ping » du service ; sans réponse, le service recharge la page. */
     @JavascriptInterface fun alive() { VoiceService.alive() }

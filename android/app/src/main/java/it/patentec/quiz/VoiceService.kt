@@ -40,6 +40,29 @@ class VoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListener
         @Volatile var ttsItalian = true
         /** Vrai tant que l'écran de l'appli est visible. Hors de l'appli, le moteur vocal Google n'entend rien (erreur 7) : c'est Vosk, dans le service, qui écoute. */
         @Volatile var fg = true
+        /** Réponse par vibrations (silencieux) : Vero = 1 vibration, Falso = 3 vibrations, pas de réponse = 2 vibrations. */
+        fun buzzPattern(kind: String): LongArray? = when (kind.trim().lowercase()) {
+            "vero" -> longArrayOf(0, 500)
+            "falso" -> longArrayOf(0, 250, 150, 250, 150, 250)
+            "none" -> longArrayOf(0, 200, 150, 200)
+            else -> null
+        }
+        /** Fait vibrer et renvoie la durée totale en ms (0 = rien). Alarme : marche même si les vibrations tactiles sont coupées. */
+        fun buzz(ctx: Context, kind: String): Long {
+            val p = buzzPattern(kind) ?: return 0
+            try {
+                val v = ctx.getSystemService(Vibrator::class.java)
+                if (v == null || !v.hasVibrator()) { logEv("vibration : ce téléphone n'a pas de vibreur"); return 0 }
+                val eff = VibrationEffect.createWaveform(p, -1)
+                try {
+                    v.vibrate(eff, AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM).setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build())
+                } catch (_: Throwable) { v.vibrate(eff) }
+            } catch (e: Exception) { logEv("vibration : erreur " + (e.message ?: e.javaClass.simpleName)); return 0 }
+            var n = 0
+            for (i in 1 until p.size step 2) n++
+            logEv("vibration : " + n + " × (" + kind + ")")
+            return p.sum()
+        }
         fun appBackground() {
             fg = false
             val s = inst
@@ -287,6 +310,13 @@ class VoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListener
     }
 
     private fun speak(text: String, lang: String) {
+        val bp = buzzPattern(text)
+        if (bp != null) {                                  // réponse silencieuse : vibrations au lieu de la voix
+            VoskEngine.stop()
+            val ms = buzz(this, text)
+            h.postDelayed({ if (native) nAfterSpeak() else js("window.__nv&&window.__nv.spoken&&window.__nv.spoken()") }, ms + 300)
+            return
+        }
         VoskEngine.stop()
         try { sr?.cancel() } catch (_: Exception) {}
         muteBeep(false)
@@ -465,10 +495,7 @@ class VoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListener
         if (!native) return
         logEv("IA : " + (v ?: "aucune réponse") + " pour « " + q.take(120) + " »")
         if (v == null) {
-            try {
-                val vib = getSystemService(Vibrator::class.java)
-                vib?.vibrate(VibrationEffect.createOneShot(300, VibrationEffect.DEFAULT_AMPLITUDE))
-            } catch (_: Exception) {}
+            buzz(this, "none")                                  // pas de réponse : 2 vibrations
             nLater(1500)
             return
         }
