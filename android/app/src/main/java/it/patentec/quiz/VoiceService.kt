@@ -310,8 +310,7 @@ class VoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListener
     }
 
     private fun speak(text: String, lang: String) {
-        val bp = buzzPattern(text)
-        if (bp != null) {                                  // réponse silencieuse : vibrations au lieu de la voix
+        if (buzzPattern(text) != null) {                                  // réponse silencieuse : vibrations au lieu de la voix
             VoskEngine.stop()
             val ms = buzz(this, text)
             h.postDelayed({ if (native) nAfterSpeak() else js("window.__nv&&window.__nv.spoken&&window.__nv.spoken()") }, ms + 300)
