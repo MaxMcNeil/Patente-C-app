@@ -216,7 +216,7 @@ function checkItalianVoice(){
 try{if(window.speechSynthesis){speechSynthesis.addEventListener&&speechSynthesis.addEventListener("voiceschanged",checkItalianVoice);setTimeout(checkItalianVoice,1500)}}catch(e){}
 let LASTSPOKEN="",LASTSPOKENAT=0,LASTQ="",LASTQAT=0;
 /* Réponse SILENCIEUSE (collègues, nuit) : Vero = 1 vibration, Falso = 3 vibrations, pas de réponse = 2 vibrations */
-const BUZZ={vero:[500],falso:[250,150,250,150,250],none:[200,150,200]};
+const BUZZ={vero:[900],falso:[300,450,300,450,300],none:[250,450,250]};
 function buzz(kind){
   const p=BUZZ[kind];if(!p)return 0;
   try{if(NV&&NV.buzz){NV.buzz(kind)}else if(navigator.vibrate){navigator.vibrate(p)}}catch(e){}

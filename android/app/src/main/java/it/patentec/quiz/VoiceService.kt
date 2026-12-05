@@ -42,9 +42,9 @@ class VoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListener
         @Volatile var fg = true
         /** Réponse par vibrations (silencieux) : Vero = 1 vibration, Falso = 3 vibrations, pas de réponse = 2 vibrations. */
         fun buzzPattern(kind: String): LongArray? = when (kind.trim().lowercase()) {
-            "vero" -> longArrayOf(0, 500)
-            "falso" -> longArrayOf(0, 250, 150, 250, 150, 250)
-            "none" -> longArrayOf(0, 200, 150, 200)
+            "vero" -> longArrayOf(0, 900)
+            "falso" -> longArrayOf(0, 300, 450, 300, 450, 300)
+            "none" -> longArrayOf(0, 250, 450, 250)
             else -> null
         }
         /** Fait vibrer et renvoie la durée totale en ms (0 = rien). Alarme : marche même si les vibrations tactiles sont coupées. */
