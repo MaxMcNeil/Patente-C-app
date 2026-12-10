@@ -12,7 +12,7 @@ import java.util.concurrent.atomic.AtomicReference
 /** Réponses natives, sans la page web : appelle Gemini / Groq (API compatible OpenAI) et renvoie
  *  « Vero », « Falso » ou le numéro en italien (« uno », « due »…), ou null si aucune réponse fiable. */
 object Brain {
-    class Prov(val url: String, val key: String, val model: String) { @Volatile var reasoning: String = "low" }
+    class Prov(val url: String, val key: String, val model: String) { @Volatile var reasoning: String = "low"; @Volatile var err: String = "" }
 
     private val NUM = arrayOf("uno", "due", "tre", "quattro", "cinque", "sei", "sette", "otto")
     val NUMW: List<String> get() = NUM.toList()
@@ -86,7 +86,7 @@ object Brain {
             val r = q.poll(left, TimeUnit.MILLISECONDS) ?: break
             got++
             val v = r.second
-            info.append(if (r.first == 0) "Gemini " else "secours" + r.first + " ").append((System.currentTimeMillis() - start) / 100 / 10.0).append("s=").append(v ?: "échec").append("  ")
+            info.append(if (r.first == 0) "Gemini " else "secours" + r.first + " ").append((System.currentTimeMillis() - start) / 100 / 10.0).append("s=").append(v ?: ("échec : " + provs[r.first].err)).append("  ")
             if (r.first == 0) { if (v != null) return v; if (backup != null) return backup; continue }   // la référence a répondu (ou échoué)
             if (v != null && backup == null) { backup = v; deadline = minOf(end, maxOf(System.currentTimeMillis(), start + 15000)) }   // Gemini a 15 s au total
         }
@@ -165,12 +165,15 @@ object Brain {
     private fun one(p: Prov, text: String): String? {
         var prov = p
         var eff = true
+        p.err = ""
         for (attempt in 0 until 3) {
-            val r = try { post(prov, text, eff) } catch (_: Exception) { return null }
+            val r = try { post(prov, text, eff) } catch (e: Exception) { p.err = (e.javaClass.simpleName + " " + (e.message ?: "")).take(60); return null }
             if (r.first in 200..299) {
                 val v = verdict(contentOf(r.second))
+                if (v != "Vero" && v != "Falso") p.err = "réponse inexploitable : " + contentOf(r.second).take(40)
                 return if (v == "Vero" || v == "Falso") v else null      // uniquement Vero / Falso
             }
+            p.err = "HTTP " + r.first + " " + r.second.take(80).replace("\n", " ")
             if (r.first == 400 && eff) { eff = false; continue }
             if (r.first == 404 || r.first == 400) {
                 val m = heal(prov)
