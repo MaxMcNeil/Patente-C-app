@@ -43,7 +43,7 @@ class VoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListener
         /** Réponse par vibrations (silencieux) : Vero = 1 vibration, Falso = 3 vibrations, pas de réponse = 2 vibrations. */
         fun buzzPattern(kind: String): LongArray? = when (kind.trim().lowercase()) {
             "vero" -> longArrayOf(0, 900)
-            "falso" -> longArrayOf(0, 300, 450, 300, 450, 300)
+            "falso" -> longArrayOf(0, 400, 600, 400, 600, 400)
             "none" -> longArrayOf(0, 250, 450, 250)
             else -> null
         }
@@ -498,6 +498,7 @@ class VoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListener
 
     private fun nAnswered(q: String, v: String?) {
         if (!convOn) return          // même si la page a repris la main entre-temps : une réponse trouvée n'est jamais perdue
+        logEv("IA détail : " + Brain.lastInfo)
         logEv("IA : " + (v ?: "aucune réponse") + (if (native) "" else " (réponse tardive)") + " pour « " + q.take(120) + " »")
         if (v == null) {
             buzz(this, "none")                                  // pas de réponse : 2 vibrations

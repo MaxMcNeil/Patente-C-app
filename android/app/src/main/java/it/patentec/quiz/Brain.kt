@@ -64,6 +64,7 @@ object Brain {
 
     /** Mot à dire (« Vero », « Falso », « due »…) ou null. Appel réseau : à lancer hors du thread principal.
      *  Le 2e fournisseur est lancé en parallèle si le 1er n'a pas répondu après 5 s (ou tout de suite s'il échoue). */
+    @Volatile var lastInfo: String = ""
     fun answer(provs: List<Prov>, raw: String): String? {
         val text = stripQ(raw)
         if (text.isBlank() || provs.isEmpty()) return null
@@ -77,16 +78,20 @@ object Brain {
         var deadline = end
         var backup: String? = null
         var got = 0
+        val info = StringBuilder()
+        try {
         while (got < provs.size) {
             val left = deadline - System.currentTimeMillis()
             if (left <= 0) break
             val r = q.poll(left, TimeUnit.MILLISECONDS) ?: break
             got++
             val v = r.second
+            info.append(if (r.first == 0) "Gemini " else "secours" + r.first + " ").append((System.currentTimeMillis() - start) / 100 / 10.0).append("s=").append(v ?: "échec").append("  ")
             if (r.first == 0) { if (v != null) return v; if (backup != null) return backup; continue }   // la référence a répondu (ou échoué)
             if (v != null && backup == null) { backup = v; deadline = minOf(end, maxOf(System.currentTimeMillis(), start + 15000)) }   // Gemini a 15 s au total
         }
         return backup
+        } finally { lastInfo = info.toString().trim() }
     }
 
     private fun forced(n: Int): String =
