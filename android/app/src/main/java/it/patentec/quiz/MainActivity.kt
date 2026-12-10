@@ -72,7 +72,7 @@ class MainActivity : Activity() {
     }
 
     // En arrière-plan on ne met JAMAIS la page en pause : la boucle d'écoute doit continuer.
-    override fun onStart() { super.onStart(); VoiceService.fg = true }
+    override fun onStart() { super.onStart(); VoiceService.appForeground() }
     override fun onStop() { super.onStop(); web?.resumeTimers(); VoiceService.appBackground() }
     override fun onPause() { super.onPause(); web?.resumeTimers() }
 

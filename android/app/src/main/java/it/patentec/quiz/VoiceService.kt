@@ -63,6 +63,12 @@ class VoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListener
             logEv("vibration : " + n + " × (" + kind + ")")
             return p.sum()
         }
+        /** L'appli revient au premier plan : si le service avait le relais et que l'écran est allumé, la page reprend la main. */
+        fun appForeground() {
+            fg = true
+            val s = inst
+            if (s != null) s.h.post { if (s.native && s.screenOn()) s.handback() }
+        }
         fun appBackground() {
             fg = false
             val s = inst
@@ -137,7 +143,7 @@ class VoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListener
         override fun onReceive(c: Context?, i: Intent?) {
             when (i?.action) {
                 Intent.ACTION_SCREEN_OFF -> { logEv("écran éteint"); if (convOn && !native) takeover(null, "écran verrouillé") }
-                Intent.ACTION_USER_PRESENT -> { logEv("écran déverrouillé"); if (native) handback() }
+                Intent.ACTION_USER_PRESENT -> { logEv("écran déverrouillé"); if (native && fg) handback() }       // appli pas au premier plan : le service garde la main
             }
         }
     }
@@ -491,8 +497,8 @@ class VoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListener
     }
 
     private fun nAnswered(q: String, v: String?) {
-        if (!native) return
-        logEv("IA : " + (v ?: "aucune réponse") + " pour « " + q.take(120) + " »")
+        if (!convOn) return          // même si la page a repris la main entre-temps : une réponse trouvée n'est jamais perdue
+        logEv("IA : " + (v ?: "aucune réponse") + (if (native) "" else " (réponse tardive)") + " pour « " + q.take(120) + " »")
         if (v == null) {
             buzz(this, "none")                                  // pas de réponse : 2 vibrations
             nLater(1500)
