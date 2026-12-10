@@ -30,6 +30,7 @@ class MainActivity : Activity() {
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
+        try { VoskEngine.load(applicationContext) } catch (_: Exception) {}      // le modèle italien est chargé dès l'ouverture, pas écran éteint
         val w = WebView(this)
         web = w
         setContentView(w)
@@ -106,7 +107,7 @@ class Bridge(private val ctx: Context) {
     @JavascriptInterface fun config(json: String) { VoiceService.setConfig(ctx, json) }
     /** Vrai une seule fois après un rechargement décidé par le chien de garde : la page relance alors l'écoute. */
     @JavascriptInterface fun resume(): Boolean { val r = VoiceService.resumeFlag; VoiceService.resumeFlag = false; return r }
-    @JavascriptInterface fun active(on: Boolean) { VoiceService.convOn = on; if (on) VoiceService.alive() }
+    @JavascriptInterface fun active(on: Boolean) { VoiceService.convOn = on; VoiceService.setWanted(ctx, on); if (on) VoiceService.alive() }
     @JavascriptInterface fun stop() { VoiceService.cmd(ctx, "stop", null, null) }
     @JavascriptInterface fun version(): String = "5"
 }

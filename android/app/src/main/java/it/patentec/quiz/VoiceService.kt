@@ -34,6 +34,8 @@ class VoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListener
     companion object {
         @Volatile var inst: VoiceService? = null
         @Volatile var convOn = false
+        fun setWanted(ctx: Context, on: Boolean) { try { ctx.getSharedPreferences("p", 0).edit().putBoolean("want", on).apply() } catch (_: Exception) {} }
+        fun wanted(ctx: Context): Boolean = try { ctx.getSharedPreferences("p", 0).getBoolean("want", false) } catch (_: Exception) { false }
         @Volatile var resumeFlag = false
         @Volatile var lastAlive = System.currentTimeMillis()
         @Volatile var cfgJson: String? = null
@@ -44,6 +46,7 @@ class VoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListener
         fun buzzPattern(kind: String): LongArray? = when (kind.trim().lowercase()) {
             "vero" -> longArrayOf(0, 900)
             "falso" -> longArrayOf(0, 400, 600, 400, 600, 400)
+            "restart" -> longArrayOf(0, 120, 120, 120, 120, 120, 120, 120, 120, 120)
             "none" -> longArrayOf(0, 250, 450, 250)
             else -> null
         }
@@ -198,6 +201,7 @@ class VoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListener
         } catch (_: Exception) {}
         VoskEngine.load(applicationContext)
         h.postDelayed(watch, 5000)
+        h.postDelayed(beat, 300000)
         if (cfgJson == null) cfgJson = try { getSharedPreferences("p", 0).getString("brain", null) } catch (_: Exception) { null }
         try {
             val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
@@ -234,6 +238,7 @@ class VoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListener
             js("window.__nv&&window.__nv.stopped&&window.__nv.stopped()")
             shutdown(); return START_NOT_STICKY
         }
+        if (i == null && !wanted(this)) { stopSelf(); return START_NOT_STICKY }
         val nm = getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(NotificationChannel("v", "Écoute", NotificationManager.IMPORTANCE_LOW))
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
@@ -250,7 +255,22 @@ class VoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListener
         val l = i?.getStringExtra("l")
         val t = i?.getStringExtra("t")
         if (w != null) h.post { handle(w, l, t) }
-        return START_NOT_STICKY
+        if (i == null) {         // relancé par Android après une mort du service : l'écoute reprend toute seule, 5 vibrations brèves préviennent
+            logEv("service RELANCÉ par Android : l'écoute reprend")
+            convOn = true
+            h.post { takeover(null, "service relancé par Android"); buzz(this, "restart") }
+        }
+        return START_STICKY
+    }
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        logEv("appli retirée des applis récentes : le service continue" + (if (wanted(this)) "" else " (écoute non demandée)"))
+        super.onTaskRemoved(rootIntent)
+    }
+
+    private val beat = object : Runnable {
+        var n = 0
+        override fun run() { n++; logEv("service vivant depuis " + (n * 5) + " min · relais " + (if (native) "service" else "page") + " · Vosk " + (if (VoskEngine.model != null) "prêt" else "absent")); h.postDelayed(this, 300000) }
     }
 
     fun handle(what: String, lang: String?, text: String?) {
@@ -522,6 +542,7 @@ class VoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListener
     }
 
     private fun shutdown() {
+        setWanted(this, false)
         logEv("service arrêté")
         native = false
         VoskEngine.stop()
@@ -542,7 +563,7 @@ class VoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListener
         try { unregisterReceiver(screenRx) } catch (_: Exception) {}
         VoskEngine.stop()
         convOn = false
-        h.removeCallbacks(watch)
+        h.removeCallbacks(watch); h.removeCallbacks(beat)
         focus(false)
         muteBeep(false)
         inst = null
