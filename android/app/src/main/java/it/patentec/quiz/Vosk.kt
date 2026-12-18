@@ -65,11 +65,25 @@ object VoskEngine {
                 var puntoSince = 0L
                 var lastPartial = ""
                 var lastDiag = System.currentTimeMillis()
+                var zeroSince = 0L          // micro muet (appel SIM / WhatsApp qui occupe le micro) : on le rouvre
+                var emptySince = 0L
                 VoiceService.logEv("Vosk : écoute démarrée")
                 while (sess == my) {
                     val n = a.read(buf, 0, buf.size)
                     if (n < 0) { err = "audio-capture"; break }
-                    if (n == 0) continue
+                    if (n == 0) {
+                        if (emptySince == 0L) emptySince = System.currentTimeMillis()
+                        if (System.currentTimeMillis() - emptySince > 3000) { err = "audio-capture"; VoiceService.logEv("Vosk : micro ne rend rien depuis 3 s (appel en cours ?) : on le rouvre"); break }
+                        try { Thread.sleep(20) } catch (_: Exception) {}
+                        continue
+                    }
+                    emptySince = 0L
+                    var blockPeak = 0
+                    for (i in 0 until n) { val x = Math.abs(buf[i].toInt()); if (x > blockPeak) blockPeak = x }
+                    if (blockPeak == 0) {
+                        if (zeroSince == 0L) zeroSince = System.currentTimeMillis()
+                        if (System.currentTimeMillis() - zeroSince > 6000) { err = "audio-capture"; VoiceService.logEv("Vosk : micro muet depuis 6 s (appel SIM/WhatsApp ?) : on le rouvre"); break }
+                    } else zeroSince = 0L
                     for (i in 0 until n) {
                         val v = buf[i].toInt()
                         if (Math.abs(v) > peak) peak = Math.abs(v)

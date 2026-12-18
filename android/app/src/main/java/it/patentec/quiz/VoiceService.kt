@@ -469,7 +469,7 @@ class VoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListener
                 } else {
                     logEv("Vosk sans texte : " + err)
                     nErrs = minOf(nErrs + 1, 8)
-                    nLater(if (err == "audio-capture") minOf(1500L * nErrs, 8000L) else 500L)
+                    nLater(if (err == "audio-capture") minOf(1000L * nErrs, 3000L) else 500L)
                 }
             }
         }

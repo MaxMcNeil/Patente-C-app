@@ -73,7 +73,7 @@ object Brain {
         provs[0].reasoning = "medium"         // Gemini (référence) réfléchit plus ; le secours reste rapide
         val start = System.currentTimeMillis()
         val q = java.util.concurrent.LinkedBlockingQueue<Pair<Int, String?>>()
-        for ((i, p) in provs.withIndex()) Thread { q.put(Pair(i, try { one(p, text) } catch (_: Exception) { null })) }.start()
+        for ((i, p) in provs.withIndex()) Thread { q.put(Pair(i, try { one(p, text, start + 30000) } catch (_: Exception) { null })) }.start()
         val end = start + 35000
         var deadline = end
         var backup: String? = null
@@ -162,22 +162,30 @@ object Brain {
     val LETW = arrayOf("a", "bi", "ci", "di", "e", "effe", "gi", "acca")
 
     /** Un fournisseur : au besoin on retire « reasoning_effort » (400) puis on cherche un modèle disponible (404 / 400). */
-    private fun one(p: Prov, text: String): String? {
+    private fun one(p: Prov, text: String, until: Long): String? {
         var prov = p
         var eff = true
+        var retries = 0
         p.err = ""
-        for (attempt in 0 until 3) {
-            val r = try { post(prov, text, eff) } catch (e: Exception) { p.err = (e.javaClass.simpleName + " " + (e.message ?: "")).take(60); return null }
+        var attempt = 0
+        while (attempt < 3) {
+            val r = try { post(prov, text, eff) } catch (e: Exception) {
+                // coupure internet (même brève) : on réessaie toutes les secondes jusqu'au plafond, la question n'est pas perdue
+                p.err = (e.javaClass.simpleName + " " + (e.message ?: "")).take(60)
+                if (System.currentTimeMillis() + 1200 < until) { try { Thread.sleep(1000) } catch (_: Exception) {}; continue }
+                return null
+            }
             if (r.first in 200..299) {
                 val v = verdict(contentOf(r.second))
                 if (v != "Vero" && v != "Falso") p.err = "réponse inexploitable : " + contentOf(r.second).take(40)
                 return if (v == "Vero" || v == "Falso") v else null      // uniquement Vero / Falso
             }
             p.err = "HTTP " + r.first + " " + r.second.take(80).replace("\n", " ")
-            if (r.first == 400 && eff) { eff = false; continue }
+            if (r.first in 500..599 && retries < 3 && System.currentTimeMillis() + 2500 < until) { retries++; try { Thread.sleep(1200) } catch (_: Exception) {}; continue }      // serveur surchargé : on retente
+            if (r.first == 400 && eff) { eff = false; attempt++; continue }
             if (r.first == 404 || r.first == 400) {
                 val m = heal(prov)
-                if (m != null && m != prov.model) { prov = Prov(prov.url, prov.key, m); continue }
+                if (m != null && m != prov.model) { prov = Prov(prov.url, prov.key, m); attempt++; continue }
             }
             return null
         }
