@@ -66,7 +66,55 @@ object Brain {
     /** Mot à dire (« Vero », « Falso », « due »…) ou null. Appel réseau : à lancer hors du thread principal.
      *  Le 2e fournisseur est lancé en parallèle si le 1er n'a pas répondu après 5 s (ou tout de suite s'il échoue). */
     @Volatile var lastInfo: String = ""
-    private val GEM_ALT = listOf("gemini-2.5-flash", "gemini-flash-lite-latest", "gemini-2.5-flash-lite")
+    @Volatile private var altCache: List<String>? = null
+    @Volatile private var altAt = 0L
+    @Volatile private var altBusy = false
+
+    /** Modèles Gemini de remplacement, lus dans la liste réelle du compte (jamais de nom deviné) : versions 3 et plus, stables.
+     *  Ordre : 2e flash le plus récent, flash-lite le plus récent, flash le plus récent, 3e flash. */
+    fun pickAlts(ids: List<String>, cur: String): List<String> {
+        val re = Regex("^gemini-(\\d+(?:\\.\\d+)?)-flash(-lite)?$")
+        val full = ArrayList<Pair<Double, String>>()
+        val lite = ArrayList<Pair<Double, String>>()
+        for (raw in ids) {
+            val id = raw.removePrefix("models/")
+            val m = re.find(id) ?: continue
+            val v = m.groupValues[1].toDouble()
+            if (v < 3.0) continue
+            if (m.groupValues[2].isEmpty()) full.add(Pair(v, id)) else lite.add(Pair(v, id))
+        }
+        full.sortByDescending { it.first }
+        lite.sortByDescending { it.first }
+        val out = ArrayList<String>()
+        fun add(x: Pair<Double, String>?) { if (x != null && x.second != cur && !out.contains(x.second)) out.add(x.second) }
+        add(full.getOrNull(1)); add(lite.getOrNull(0)); add(full.getOrNull(0)); add(full.getOrNull(2))
+        return out
+    }
+
+    fun warm(provs: List<Prov>) {
+        if (provs.isEmpty() || !isGem(provs[0]) || altBusy) return
+        if (altCache != null && System.currentTimeMillis() - altAt < 6 * 3600 * 1000L) return
+        altBusy = true
+        val p = provs[0]
+        Thread {
+            try {
+                val c = URL(p.url + "/models").openConnection() as HttpURLConnection
+                try {
+                    c.connectTimeout = 8000; c.readTimeout = 8000
+                    c.setRequestProperty("Authorization", "Bearer " + p.key)
+                    if (c.responseCode in 200..299) {
+                        val arr = JSONObject(c.inputStream.bufferedReader().use { it.readText() }).getJSONArray("data")
+                        val ids = ArrayList<String>()
+                        for (i in 0 until arr.length()) { ids.add(arr.getJSONObject(i).optString("id")) }
+                        val alts = pickAlts(ids, p.model)
+                        if (alts.isNotEmpty()) { altCache = alts; altAt = System.currentTimeMillis(); VoiceService.logEv("Gemini : modèles de remplacement : " + alts.joinToString(", ")) }
+                        else VoiceService.logEv("Gemini : aucun modèle de remplacement trouvé dans la liste")
+                    } else VoiceService.logEv("Gemini : liste des modèles refusée (HTTP " + c.responseCode + ")")
+                } finally { try { c.disconnect() } catch (_: Exception) {} }
+            } catch (e: Exception) { VoiceService.logEv("Gemini : liste des modèles indisponible : " + (e.message ?: e.javaClass.simpleName)) }
+            finally { altBusy = false }
+        }.start()
+    }
     private fun isGem(p: Prov) = p.url.contains("generativelanguage.googleapis.com")
 
     /** Réponse « Vero » / « Falso » ou null. Gemini est la seule référence : en cas d'échec (quota, surcharge, lenteur) on passe
@@ -79,8 +127,9 @@ object Brain {
         val chain = ArrayList<Prov>()
         chain.add(provs[0])
         if (gem) {
-            for (m in GEM_ALT) {
-                if (m != provs[0].model) { chain.add(Prov(provs[0].url, provs[0].key, m)) }
+            val alts = altCache
+            if (alts == null) { warm(provs) } else {
+                for (m in alts) { chain.add(Prov(provs[0].url, provs[0].key, m)) }
             }
         } else {
             for (i in 1 until provs.size) { chain.add(provs[i]) }

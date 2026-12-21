@@ -21,7 +21,7 @@
   };
   const okCfg = c => (c && c.key && c.url && c.model ? Object.assign({}, c, { url: fixUrl(c.url), key: String(c.key).trim(), model: String(c.model).trim() }) : null);
   /* c = fournisseur principal, c2 = secours (facultatif) : on passe au secours si le principal échoue (quota, panne, délai) */
-  Ia.configure = (c, c2) => { Ia.cfg = okCfg(c); Ia.cfg2 = okCfg(c2); if (!Ia.cfg && Ia.cfg2) { Ia.cfg = Ia.cfg2; Ia.cfg2 = null; } };
+  Ia.configure = (c, c2) => { Ia.cfg = okCfg(c); Ia.cfg2 = okCfg(c2); if (!Ia.cfg && Ia.cfg2) { Ia.cfg = Ia.cfg2; Ia.cfg2 = null; } try { Ia.warm && Ia.warm(); } catch (e) {} };
   Ia.ready = () => !!Ia.cfg;
 
   const LANGNAME = { it: "italien", fr: "français", en: "anglais", ar: "arabe" };
@@ -62,6 +62,34 @@ Réponds uniquement par un objet JSON :
   };
 
   const base = c => c.url.replace(/\/$/, "");
+  const isGemC = c => !!c && /generativelanguage\.googleapis\.com/.test(c.url || "");
+  /* Modèles Gemini de remplacement : lus dans la liste réelle du compte (jamais de nom deviné). Version 3 ou plus, stables
+     (pas de preview, image, tts, live). Ordre : 2e flash le plus récent, flash-lite le plus récent, flash le plus récent, 3e flash. */
+  Ia.pickAlts = function (ids, cur) {
+    const full = [], lite = [];
+    for (let id of ids) {
+      id = String(id || "").replace(/^models\//, "");
+      const m = id.match(/^gemini-(\d+(?:\.\d+)?)-flash(-lite)?$/);
+      if (!m || parseFloat(m[1]) < 3) continue;
+      (m[2] ? lite : full).push([parseFloat(m[1]), id]);
+    }
+    full.sort((a, b) => b[0] - a[0]); lite.sort((a, b) => b[0] - a[0]);
+    const out = [];
+    const add = (x) => { if (x && x[1] !== cur && !out.includes(x[1])) out.push(x[1]); };
+    add(full[1]); add(lite[0]); add(full[0]); add(full[2]);
+    return out;
+  };
+  Ia.warm = async function () {
+    const c = Ia.cfg;
+    if (!isGemC(c) || Ia._warming || (Ia._alts && Date.now() - Ia._altAt < 6 * 3600 * 1000)) return;
+    Ia._warming = true;
+    try {
+      const ctrl = new AbortController(), tm = setTimeout(() => ctrl.abort(), 8000);
+      const r = await fetch(base(c) + "/models", { headers: { Authorization: "Bearer " + c.key }, signal: ctrl.signal });
+      clearTimeout(tm);
+      if (r.ok) { const d = await r.json(); const alts = Ia.pickAlts((d.data || []).map(x => x.id), c.model); if (alts.length) { Ia._alts = alts; Ia._altAt = Date.now(); } }
+    } catch (e) {} finally { Ia._warming = false; }
+  };
   /* ---------- choix automatique du modèle ----------
      L'appli lit la liste des modèles que TA clé peut utiliser, ne garde que les modèles de texte, les classe
      (le plus récent et rapide d'abord) et les essaie l'un après l'autre. Le modèle qui marche est retenu. */
@@ -119,7 +147,7 @@ Réponds uniquement par un objet JSON :
       }
       if (raw === null) { try { raw = typeof r.text === "function" ? await r.text() : JSON.stringify(await r.json()); } catch (e) { raw = ""; } }
       let next = null;
-      if (n < MAX_TRIES && modelProblem(r.status, raw)) {
+      if (n < MAX_TRIES && !c.noHeal && modelProblem(r.status, raw)) {
         if (!c._ranked) c._ranked = rank(await listModels(c, signal).catch(() => []), (String(raw).match(/use models\/([\w.\-]+)/i) || [])[1]);
         next = c._ranked.find(i => !tried.includes(i)) || null;
       }
@@ -293,9 +321,9 @@ Réfléchis à la réglementation italienne et européenne en vigueur et choisis
     if (!Ia.ready()) return null;
     const provs = [Ia.cfg, Ia.cfg2].filter(Boolean);
     /* Gemini est la seule référence : s'il échoue (quota, surcharge, lenteur) on passe à un AUTRE modèle Gemini, jamais à une autre IA. */
-    const isGem = (c) => !!c && /generativelanguage\.googleapis\.com/.test(c.url || "");
-    const chain = [provs[0]];
-    if (isGem(provs[0])) { for (const m of ["gemini-2.5-flash", "gemini-flash-lite-latest", "gemini-2.5-flash-lite"]) if (m !== provs[0].model) chain.push({ ...provs[0], model: m, label: (provs[0].label || "Gemini") + " " + m }); }
+    const isGem = isGemC;
+    const chain = [isGem(provs[0]) ? { ...provs[0], noHeal: true } : provs[0]];     // noHeal : le choix du modèle est géré ici, sans changer le réglage enregistré
+    if (isGem(provs[0])) { if (!Ia._alts) Ia.warm(); for (const m of (Ia._alts || [])) chain.push({ ...provs[0], model: m, noHeal: true, label: (provs[0].label || "Gemini") + " " + m }); }
     else for (let i = 1; i < provs.length; i++) chain.push(provs[i]);
     const STAGGER = o.stagger == null ? 9000 : o.stagger;
   const HEDGE = o.hedge == null ? 5000 : o.hedge;     // le 2e fournisseur est lancé en parallèle si le 1er n'a pas répondu après ce délai (ou plus tôt s'il échoue)

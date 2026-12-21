@@ -109,6 +109,7 @@ class VoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListener
         /** Clés et modèles des IA, transmis par la page : le service s'en sert seul quand la page est figée. */
         fun setConfig(ctx: Context, json: String) {
             cfgJson = json
+            try { Brain.warm(Brain.parseCfg(json)) } catch (_: Exception) {}
             try { ctx.getSharedPreferences("p", 0).edit().putString("brain", json).apply() } catch (_: Exception) {}
         }
 
@@ -203,6 +204,7 @@ class VoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListener
         h.postDelayed(watch, 5000)
         h.postDelayed(beat, 300000)
         if (cfgJson == null) cfgJson = try { getSharedPreferences("p", 0).getString("brain", null) } catch (_: Exception) { null }
+        try { Brain.warm(Brain.parseCfg(cfgJson)) } catch (_: Exception) {}
         try {
             val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
             wake = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "patente:voice").also { it.acquire() }
