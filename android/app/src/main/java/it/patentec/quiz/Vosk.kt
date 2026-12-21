@@ -108,7 +108,7 @@ object VoskEngine {
                     } else if (rec16.size() < 2400000) { rec16.write(out, 0, n * 2) }
                     val fin = r.acceptWaveForm(out, n * 2)
                     val now = System.currentTimeMillis()
-                    if (now - lastDiag > 8000) {      // diagnostic : le micro capte-t-il vraiment du son écran verrouillé ?
+                    if (now - lastDiag > 20000) {      // diagnostic : le micro capte-t-il vraiment du son écran verrouillé ?
                         val pp = try { JSONObject(r.partialResult).optString("partial", "") } catch (_: Exception) { "" }
                         VoiceService.logEv("Vosk : micro niveau max " + peak + "/32767" + (if (peak < 30) " (SILENCE TOTAL : micro coupé ?)" else "") + (if (pp.isNotEmpty()) ", partiel « " + pp.take(60) + " »" else ""))
                         peak = 0; lastDiag = now

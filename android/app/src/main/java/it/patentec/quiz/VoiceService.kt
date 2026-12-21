@@ -97,7 +97,7 @@ class VoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListener
             val snap: String
             synchronized(journal) {
                 journal.addLast(clock.format(java.util.Date()) + " " + msg)
-                while (journal.size > 120) journal.removeFirst()
+                while (journal.size > 400) journal.removeFirst()
                 snap = journal.joinToString("\n")
             }
             try { logCtx?.getSharedPreferences("p", 0)?.edit()?.putString("journal", snap)?.apply() } catch (_: Exception) {}
