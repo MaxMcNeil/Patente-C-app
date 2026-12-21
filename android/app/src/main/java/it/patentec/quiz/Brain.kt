@@ -267,12 +267,15 @@ object Brain {
     // Vosk entend souvent « conto » / « contro » pour « punto » (journal du 21/12, 5 fois) : compté comme « punto » seulement en toute fin,
     // et jamais après tener / tenere / rendere / une préposition (« senza tener conto », « il conto », « contro » après « a »…)
     private val PUNTO2 = Regex("(?<!\\b(?:tener|tenere|tenuto|rendere|rende|il|al|sul|del|per|a|di|in|su|da|con|non|e)\\s)\\b(?:conto|contro)[\\s.!?]*$", RegexOption.IGNORE_CASE)
-    fun endsPunto(raw: String): Boolean = raw.trim().let { PUNTO.containsMatchIn(it) || PUNTO2.containsMatchIn(it) }
+    fun endsPunto(raw: String): Boolean = PUNTO.containsMatchIn(raw.trim())
+    /** Finit par « conto/contro » (probablement « punto » mal entendu) : jamais une fin immédiate, seulement une attente plus courte. */
+    fun endsLikePunto(raw: String): Boolean = PUNTO2.containsMatchIn(raw.trim())
     fun stripPunto(raw: String): String = raw.trim().let { PUNTO2.replace(PUNTO.replace(it, "").trim(), "").trim() }
 
     /** Pause tolérée (ms) avant de considérer la question finie (sans « punto »), d'après ce qui a déjà été entendu. */
     fun graceFor(raw: String): Long {
         if (endsPunto(raw)) return 0
+        if (endsLikePunto(raw)) return 2500      // 2,5 s de silence après « conto/contro » : sinon c'est un mot de la question
         if (fragment(raw)) return 6500
         if (Regex("vero o falso$|vero falso$|vera o falsa$").containsMatchIn(norm(raw))) return 1200
         return 6000      // sans « punto » entendu : on laisse le temps de lire / réfléchir (Gemini entend le « punto » dans l'audio)
