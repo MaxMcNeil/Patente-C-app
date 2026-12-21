@@ -119,7 +119,7 @@ object Brain {
 
     private const val AUDIO_NOTE = " Tu reçois ici l'ENREGISTREMENT AUDIO de la question, en italien (la voix peut être très basse). Il n'y a AUCUNE transcription : écoute l'audio avec attention, surtout les chiffres, les durées, les unités et les négations. " +
         "Le mot « punto » dit à la fin marque la fin de la question : ignore-le. " +
-        "Si l'enregistrement n'est CLAIREMENT PAS un énoncé de quiz (conversation, télévision, musique, bruit, phrase sans aucun rapport avec la conduite, le code de la route, les véhicules, les temps de conduite et de repos, les documents ou le transport), réponds {\"verdetto\":\"aucune\"}. " +
+        "EXCEPTION PRIORITAIRE à la règle « réponds toujours Vero ou Falso » : si l'enregistrement n'est CLAIREMENT PAS un énoncé de quiz (conversation, télévision, musique, bruit, phrase sans aucun rapport avec la conduite, le code de la route, les véhicules, les temps de conduite et de repos, les documents ou le transport), tu réponds EXACTEMENT {\"verdetto\":\"aucune\"} et rien d'autre. " +
         "Si le mot « punto » est dit à la fin, ce n'est JAMAIS du bruit : réponds Vero ou Falso. Au moindre doute, ou si un énoncé plausible est présent même mal prononcé, réponds Vero ou Falso, jamais « aucune »."
     private val SYSTEM_AUDIO = SYSTEM + AUDIO_NOTE
 
