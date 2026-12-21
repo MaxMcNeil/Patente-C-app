@@ -264,8 +264,11 @@ object Brain {
 
     private val PUNTO = Regex("[\\s,.;:!?-]*\\bpunto[\\s.!?]*$", RegexOption.IGNORE_CASE)
     /** « punto » en fin de phrase = la question est finie : on répond tout de suite. */
-    fun endsPunto(raw: String): Boolean = PUNTO.containsMatchIn(raw.trim())
-    fun stripPunto(raw: String): String = PUNTO.replace(raw.trim(), "").trim()
+    // Vosk entend souvent « conto » / « contro » pour « punto » (journal du 21/12, 5 fois) : compté comme « punto » seulement en toute fin,
+    // et jamais après tener / tenere / rendere / une préposition (« senza tener conto », « il conto », « contro » après « a »…)
+    private val PUNTO2 = Regex("(?<!\\b(?:tener|tenere|tenuto|rendere|rende|il|al|sul|del|per|a|di|in|su|da|con|non|e)\\s)\\b(?:conto|contro)[\\s.!?]*$", RegexOption.IGNORE_CASE)
+    fun endsPunto(raw: String): Boolean = raw.trim().let { PUNTO.containsMatchIn(it) || PUNTO2.containsMatchIn(it) }
+    fun stripPunto(raw: String): String = raw.trim().let { PUNTO2.replace(PUNTO.replace(it, "").trim(), "").trim() }
 
     /** Pause tolérée (ms) avant de considérer la question finie (sans « punto »), d'après ce qui a déjà été entendu. */
     fun graceFor(raw: String): Long {
