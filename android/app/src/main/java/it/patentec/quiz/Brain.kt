@@ -57,6 +57,7 @@ object Brain {
         "L'utilisateur parle à voix haute, avec des mots mal transcrits : comprends le sens. " +
         "Le texte vient de la reconnaissance vocale et peut contenir des mots mal reconnus (ex. « pizza » pour « larghezza », « john » pour « di un ») : remplace mentalement chaque mot incohérent par le mot italien le plus probable dans le contexte de la patente C, mais ne modifie JAMAIS un nombre, une unité ni une négation. " +
         "Vocabulaire : « mezzo » = veicolo ; « mezzo lordo » ou « mezzo pesante » = veicolo pesante (camion). Pour toute valeur chiffrée (mètres, tonnes, km/h, heures, minutes), compare-la EXACTEMENT à la limite légale en vigueur : une valeur différente de la limite, même de peu, rend l'affirmation fausse. " +
+        "Références sûres (règlement CE 561/2006) : conduite journalière 9 h, portée à 10 h au maximum 2 fois par semaine ; conduite hebdomadaire max 56 h et 90 h sur deux semaines consécutives ; pause de 45 min après 4 h 30 de conduite (ou 15 min puis 30 min, dans cet ordre) ; repos journalier régulier = 11 h consécutives, ou fractionné en deux périodes dont la première dure au moins 3 h et la seconde au moins 9 h (donc 3 h + 8 h est FAUX) ; repos journalier réduit = 9 h minimum (3 fois au plus entre deux repos hebdomadaires) ; repos hebdomadaire régulier au moins 45 h, réduit au moins 24 h (compensation avant la fin de la 3e semaine suivante). Le titulaire d'une patente C peut conduire un véhicule de catégorie C attelé d'une remorque légère (750 kg au plus). Les mots absolus (mai, sempre, tutti, completamente, solo) rendent souvent l'énoncé faux, sauf règle légale stricte ; un énoncé dont les chiffres, l'ordre des périodes ou la catégorie du véhicule sont inversés par rapport à la règle est FAUX. " +
         "Termes fréquents mal reconnus : « attacchi grafica/attacco grafico » = tachigrafo / carta tachigrafica, « ci ci ci » = CQC, « a di erre » = ADR. " +
         "Un numéro placé AVANT l'énoncé (« domanda 12 », « n° 3 ») est le numéro de la question, PAS une réponse : ignore-le. " +
         "Tu ne réponds QUE vero ou falso : juge l'affirmation entendue ; s'il y a des choix de réponse (1, 2, 3 ou A, B, C), ignore-les. " +
@@ -181,7 +182,7 @@ object Brain {
                 return if (v == "Vero" || v == "Falso") v else null      // uniquement Vero / Falso
             }
             p.err = "HTTP " + r.first + " " + r.second.take(80).replace("\n", " ")
-            if (r.first in 500..599 && retries < 3 && System.currentTimeMillis() + 2500 < until) { retries++; try { Thread.sleep(1200) } catch (_: Exception) {}; continue }      // serveur surchargé : on retente
+            if (r.first in 500..599 && retries < 1 && System.currentTimeMillis() + 2500 < until) { retries++; try { Thread.sleep(1200) } catch (_: Exception) {}; continue }      // serveur surchargé : on retente
             if (r.first == 400 && eff) { eff = false; attempt++; continue }
             if (r.first == 404 || r.first == 400) {
                 val m = heal(prov)

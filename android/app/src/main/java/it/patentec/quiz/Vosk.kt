@@ -67,6 +67,7 @@ object VoskEngine {
                 var lastDiag = System.currentTimeMillis()
                 var zeroSince = 0L          // micro muet (appel SIM / WhatsApp qui occupe le micro) : on le rouvre
                 var emptySince = 0L
+                var env = 0f
                 VoiceService.logEv("Vosk : écoute démarrée")
                 while (sess == my) {
                     val n = a.read(buf, 0, buf.size)
@@ -84,9 +85,13 @@ object VoskEngine {
                         if (zeroSince == 0L) zeroSince = System.currentTimeMillis()
                         if (System.currentTimeMillis() - zeroSince > 6000) { err = "audio-capture"; VoiceService.logEv("Vosk : micro muet depuis 6 s (appel SIM/WhatsApp ?) : on le rouvre"); break }
                     } else zeroSince = 0L
+                    // voix très basse (kit filaire) : gain automatique, jusqu'à ×8, pour que la reconnaissance entende bien
+                    env = Math.max(blockPeak.toFloat(), env * 0.97f)
+                    val gain = if (env > 200f) Math.min(8f, Math.max(1f, 12000f / env)) else 1f
                     for (i in 0 until n) {
-                        val v = buf[i].toInt()
-                        if (Math.abs(v) > peak) peak = Math.abs(v)
+                        val raw = buf[i].toInt()
+                        if (Math.abs(raw) > peak) peak = Math.abs(raw)
+                        val v = Math.max(-32768, Math.min(32767, (raw * gain).toInt()))
                         out[2 * i] = (v and 0xff).toByte()
                         out[2 * i + 1] = (v shr 8).toByte()
                     }
