@@ -66,32 +66,75 @@ object Brain {
     /** Mot à dire (« Vero », « Falso », « due »…) ou null. Appel réseau : à lancer hors du thread principal.
      *  Le 2e fournisseur est lancé en parallèle si le 1er n'a pas répondu après 5 s (ou tout de suite s'il échoue). */
     @Volatile var lastInfo: String = ""
+    private val GEM_ALT = listOf("gemini-2.5-flash", "gemini-flash-lite-latest", "gemini-2.5-flash-lite")
+    private fun isGem(p: Prov) = p.url.contains("generativelanguage.googleapis.com")
+
+    /** Réponse « Vero » / « Falso » ou null. Gemini est la seule référence : en cas d'échec (quota, surcharge, lenteur) on passe
+     *  à un AUTRE modèle Gemini (jamais à une autre IA). Le modèle suivant démarre tout de suite si le précédent échoue,
+     *  ou en parallèle après 9 s s'il est trop lent ; le modèle principal garde la priorité jusqu'à 15 s au total. */
     fun answer(provs: List<Prov>, raw: String): String? {
         val text = stripQ(raw)
         if (text.isBlank() || provs.isEmpty()) return null
-        // Éclair : toutes les IA partent EN MÊME TEMPS. La première (Gemini) fait référence : si une autre répond d'abord,
-        // on laisse 1,5 s à la référence ; passé ce délai (ou si elle est en panne), on prend la réponse disponible.
-        provs[0].reasoning = "medium"         // Gemini (référence) réfléchit plus ; le secours reste rapide
+        val gem = isGem(provs[0])
+        val chain = ArrayList<Prov>()
+        chain.add(provs[0])
+        if (gem) {
+            for (m in GEM_ALT) {
+                if (m != provs[0].model) { chain.add(Prov(provs[0].url, provs[0].key, m)) }
+            }
+        } else {
+            for (i in 1 until provs.size) { chain.add(provs[i]) }
+        }
+        for ((i, c) in chain.withIndex()) c.reasoning = if (i == 0 || gem) "medium" else "low"
         val start = System.currentTimeMillis()
         val q = java.util.concurrent.LinkedBlockingQueue<Pair<Int, String?>>()
-        for ((i, p) in provs.withIndex()) Thread { q.put(Pair(i, try { one(p, text, start + 30000) } catch (_: Exception) { null })) }.start()
+        val launchedBox = java.util.concurrent.atomic.AtomicInteger(0)
+        val launch = {
+            val idx = launchedBox.getAndIncrement()
+            val prov = chain[idx]
+            Thread {
+                var res: String? = null
+                try { res = one(prov, text, start + 30000) } catch (_: Exception) { res = null }
+                q.put(Pair(idx, res))
+            }.start()
+        }
+        launch()
+        if (!gem) {
+            while (launchedBox.get() < chain.size) { launch() }
+        }
+        val stagger = 9000L
+        var nextHedge = start + stagger
         val end = start + 35000
         var deadline = end
         var backup: String? = null
-        var got = 0
+        var primaryDone = false
+        var settled = 0
         val info = StringBuilder()
         try {
-        while (got < provs.size) {
-            val left = deadline - System.currentTimeMillis()
-            if (left <= 0) break
-            val r = q.poll(left, TimeUnit.MILLISECONDS) ?: break
-            got++
-            val v = r.second
-            info.append(if (r.first == 0) "Gemini " else "secours" + r.first + " ").append((System.currentTimeMillis() - start) / 100 / 10.0).append("s=").append(v ?: ("échec : " + provs[r.first].err)).append("  ")
-            if (r.first == 0) { if (v != null) return v; if (backup != null) return backup; continue }   // la référence a répondu (ou échoué)
-            if (v != null && backup == null) { backup = v; deadline = minOf(end, maxOf(System.currentTimeMillis(), start + 15000)) }   // Gemini a 15 s au total
-        }
-        return backup
+            while (settled < chain.size) {
+                val now = System.currentTimeMillis()
+                if (now >= deadline) break
+                var wait = deadline - now
+                if (launchedBox.get() < chain.size) {
+                    if (now >= nextHedge) { launch(); nextHedge = now + stagger; continue }
+                    wait = minOf(wait, nextHedge - now)
+                }
+                val r = q.poll(wait, TimeUnit.MILLISECONDS) ?: continue
+                settled++
+                val i = r.first
+                val v = r.second
+                info.append(chain[i].model).append(' ').append((System.currentTimeMillis() - start) / 100 / 10.0).append("s=").append(v ?: ("échec : " + chain[i].err)).append("  ")
+                if (i == 0) {
+                    if (v != null) return v
+                    primaryDone = true
+                    if (backup != null) return backup
+                } else if (v != null) {
+                    if (primaryDone) return v
+                    if (backup == null) { backup = v; deadline = minOf(end, maxOf(System.currentTimeMillis(), start + 15000)) }
+                }
+                if (v == null && launchedBox.get() < chain.size && settled >= launchedBox.get()) { launch(); nextHedge = System.currentTimeMillis() + stagger }   // un modèle a échoué : le suivant part tout de suite
+            }
+            return backup
         } finally { lastInfo = info.toString().trim() }
     }
 

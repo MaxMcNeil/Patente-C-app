@@ -292,6 +292,12 @@ Réfléchis à la réglementation italienne et européenne en vigueur et choisis
   Ia.free = async function (text, mcq, o = {}) {
     if (!Ia.ready()) return null;
     const provs = [Ia.cfg, Ia.cfg2].filter(Boolean);
+    /* Gemini est la seule référence : s'il échoue (quota, surcharge, lenteur) on passe à un AUTRE modèle Gemini, jamais à une autre IA. */
+    const isGem = (c) => !!c && /generativelanguage\.googleapis\.com/.test(c.url || "");
+    const chain = [provs[0]];
+    if (isGem(provs[0])) { for (const m of ["gemini-2.5-flash", "gemini-flash-lite-latest", "gemini-2.5-flash-lite"]) if (m !== provs[0].model) chain.push({ ...provs[0], model: m, label: (provs[0].label || "Gemini") + " " + m }); }
+    else for (let i = 1; i < provs.length; i++) chain.push(provs[i]);
+    const STAGGER = o.stagger == null ? 9000 : o.stagger;
   const HEDGE = o.hedge == null ? 5000 : o.hedge;     // le 2e fournisseur est lancé en parallèle si le 1er n'a pas répondu après ce délai (ou plus tôt s'il échoue)
     const T0 = Date.now();
     const errs = [];
@@ -300,7 +306,7 @@ Réfléchis à la réglementation italienne et européenne en vigueur et choisis
     const one = async (c) => {
       const ctrl = new AbortController(), timer = setTimeout(() => ctrl.abort(), o.timeout || CAP_MS);
       try {
-        const mk = (sys, extra) => ({ model: c.model, temperature: 0, max_tokens: 1024, reasoning_effort: c === provs[0] ? "medium" : "low",   // Gemini (référence) réfléchit plus ; le secours reste rapide
+        const mk = (sys, extra) => ({ model: c.model, temperature: 0, max_tokens: 1024, reasoning_effort: (c === chain[0] || isGem(c)) ? "medium" : "low",   // Gemini (référence) réfléchit plus
           messages: [{ role: "system", content: sys }, { role: "user", content: text }], response_format: { type: "json_object" }, ...extra });
         const go = async (body) => {
           try { return await call(c, body, ctrl.signal); }
@@ -327,17 +333,28 @@ Réfléchis à la réglementation italienne et européenne en vigueur et choisis
        REF_MS à Gemini ; passé ce délai (ou si Gemini est en panne), on prend la réponse de Groq. */
     const CAP_MS = 15000;     // délai maximum accordé à Gemini (référence) avant de prendre la réponse du secours
     return await new Promise((resolve) => {
-      let done = false, pending = provs.length, backup = null, timer = null;
-      const finish = (r) => { if (done) return; done = true; clearTimeout(timer); Ia.lastFree = r && r.v !== "other" ? (errs.length ? "secours utilisé" : "") : errs.join(" ; "); resolve(r && r.v !== "other" ? r : keep); };
-      provs.forEach((c, i) => {
+      let done = false, backup = null, timer = null, hedge = null, launched = 0, settled = 0, primaryDone = false;
+      const finish = (r) => { if (done) return; done = true; clearTimeout(timer); clearInterval(hedge); Ia.lastFree = r && r.v !== "other" ? (errs.length ? "modèle Gemini de secours utilisé" : "") : errs.join(" ; "); resolve(r && r.v !== "other" ? r : keep); };
+      const launch = () => {
+        if (done || launched >= chain.length) return;
+        const i = launched++, c = chain[i];
         one(c).then((res) => {
           if (done) return;
           if (res.v === "other") { keep = keep || res; errs.push((c.label || c.model) + " : verdict inexploitable"); return; }
           if (i === 0) return finish(res);                                   // la référence a répondu
+          if (primaryDone) return finish(res);
           if (!backup) { backup = res; timer = setTimeout(() => finish(backup), Math.max(0, CAP_MS - (Date.now() - T0))); }
         }, (e) => { errs.push((c.label || c.model) + " : " + (e.name === "AbortError" ? "délai dépassé" : e.message)); })
-          .then(() => { if (done) return; pending--; if (pending <= 0) finish(backup); else if (i === 0 && backup) finish(backup); });
-      });
+          .then(() => {
+            if (done) return;
+            settled++;
+            if (i === 0) { primaryDone = true; if (backup) return finish(backup); }
+            if (settled >= chain.length) return finish(backup);
+            if (settled >= launched && launched < chain.length) launch();       // un modèle a échoué : le suivant part tout de suite
+          });
+      };
+      launch();
+      if (isGem(chain[0])) hedge = setInterval(launch, STAGGER); else while (launched < chain.length) launch();
     });
   };
   Ia.parseVerdict = parseVerdict;
