@@ -117,8 +117,7 @@ object Brain {
     }
     private fun isGem(p: Prov) = p.url.contains("generativelanguage.googleapis.com")
 
-    private const val AUDIO_NOTE = " Tu reçois ici l'ENREGISTREMENT AUDIO de la question, en italien (la voix peut être très basse), accompagné d'une transcription automatique approximative qui sert seulement d'indice. " +
-        "ÉCOUTE l'audio : en cas de désaccord entre l'audio et la transcription, l'audio fait foi, surtout pour les chiffres, les durées et les négations. " +
+    private const val AUDIO_NOTE = " Tu reçois ici l'ENREGISTREMENT AUDIO de la question, en italien (la voix peut être très basse). Il n'y a AUCUNE transcription : écoute l'audio avec attention, surtout les chiffres, les durées, les unités et les négations. " +
         "Le mot « punto » dit à la fin marque la fin de la question : ignore-le."
     private val SYSTEM_AUDIO = SYSTEM + AUDIO_NOTE
 
@@ -336,7 +335,7 @@ object Brain {
         val m = JSONObject().put("role", "user")
         if (audioB64 == null) { m.put("content", user.take(4000)); return m }
         val parts = JSONArray()
-        parts.put(JSONObject().put("type", "text").put("text", "Transcription automatique approximative (indice, peut contenir des erreurs) : " + user.take(1500)))
+        parts.put(JSONObject().put("type", "text").put("text", "Voici l'enregistrement de la question (en italien). Écoute-le et réponds uniquement Vero ou Falso."))
         parts.put(JSONObject().put("type", "input_audio").put("input_audio", JSONObject().put("data", audioB64).put("format", "wav")))
         m.put("content", parts)
         return m
