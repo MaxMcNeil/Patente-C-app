@@ -45,7 +45,7 @@ class VoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListener
         @Volatile var fg = true
         /** Réponse par vibrations (silencieux) : Vero = 1 vibration, Falso = 3 vibrations, pas de réponse = 2 vibrations. */
         fun buzzPattern(kind: String): LongArray? = when (kind.trim().lowercase()) {
-            "vero" -> longArrayOf(0, 400)
+            "vero" -> longArrayOf(0, 150)
             "falso" -> longArrayOf(0, 150, 170, 150, 170, 150)
             "restart" -> longArrayOf(0, 120, 120, 120, 120, 120, 120, 120, 120, 120)
             "none" -> longArrayOf(0, 200, 300, 200)
