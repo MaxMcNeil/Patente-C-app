@@ -487,6 +487,7 @@ class VoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListener
                     nErrs = 0
                     logEv("entendu (Vosk) : " + text.take(160))
                     nBuf = (nBuf + " " + text).trim()
+                    nPcm = VoskEngine.takePcm()
                     nFinalize()
                 } else {
                     logEv("Vosk sans texte : " + err)
@@ -519,8 +520,12 @@ class VoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListener
         }
     }
 
+    private var nPcm: ByteArray? = null
+
     private fun nFinalize() {
         var q = nBuf.trim()
+        val pcm = nPcm
+        nPcm = null
         nBuf = ""; nPieces = 0
         if (q.isEmpty()) { nListen(false); return }
         // pas de commande vocale « stop » : un « stop » parlé est du bruit, la question est finie quand on se tait
@@ -532,8 +537,9 @@ class VoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListener
         if (echo) { nLater(500); return }
         nLastQ = n; nLastQAt = now
         val provs = Brain.parseCfg(cfgJson)
+        if (pcm != null) logEv("audio de la question joint à la demande : " + (pcm.size / 1024) + " Ko, " + (pcm.size / 32000) + " s")
         Thread {
-            val v = try { Brain.answer(provs, q) } catch (_: Exception) { null }
+            val v = try { Brain.answer(provs, q, pcm) } catch (_: Throwable) { null }
             h.post { nAnswered(q, v) }
         }.start()
     }

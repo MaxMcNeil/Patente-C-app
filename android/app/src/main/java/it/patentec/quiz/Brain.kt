@@ -117,10 +117,32 @@ object Brain {
     }
     private fun isGem(p: Prov) = p.url.contains("generativelanguage.googleapis.com")
 
-    /** Réponse « Vero » / « Falso » ou null. Gemini est la seule référence : en cas d'échec (quota, surcharge, lenteur) on passe
-     *  à un AUTRE modèle Gemini (jamais à une autre IA). Le modèle suivant démarre tout de suite si le précédent échoue,
-     *  ou en parallèle après 9 s s'il est trop lent ; le modèle principal garde la priorité jusqu'à 15 s au total. */
-    fun answer(provs: List<Prov>, raw: String): String? {
+    private const val AUDIO_NOTE = " Tu reçois ici l'ENREGISTREMENT AUDIO de la question, en italien (la voix peut être très basse), accompagné d'une transcription automatique approximative qui sert seulement d'indice. " +
+        "ÉCOUTE l'audio : en cas de désaccord entre l'audio et la transcription, l'audio fait foi, surtout pour les chiffres, les durées et les négations. " +
+        "Le mot « punto » dit à la fin marque la fin de la question : ignore-le."
+    private val SYSTEM_AUDIO = SYSTEM + AUDIO_NOTE
+
+    class Cand(val prov: Prov, val audio: Boolean)
+    @Volatile private var audioFails = 0
+    @Volatile private var audioBadAt = 0L
+
+    /** Enregistrement PCM 16 kHz mono -> WAV en base64 (pour l'envoi à Gemini). */
+    private fun wavB64(pcm: ByteArray): String {
+        val n = pcm.size
+        val bb = java.nio.ByteBuffer.allocate(44 + n).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        bb.put("RIFF".toByteArray()); bb.putInt(36 + n); bb.put("WAVE".toByteArray()); bb.put("fmt ".toByteArray())
+        bb.putInt(16); bb.putShort(1.toShort()); bb.putShort(1.toShort()); bb.putInt(16000); bb.putInt(32000)
+        bb.putShort(2.toShort()); bb.putShort(16.toShort())
+        bb.put("data".toByteArray()); bb.putInt(n); bb.put(pcm)
+        return android.util.Base64.encodeToString(bb.array(), android.util.Base64.NO_WRAP)
+    }
+
+    /** Réponse « Vero » / « Falso » ou null. Gemini est la seule référence (jamais une autre IA).
+     *  Avec l'enregistrement de la voix (pcm), Gemini ÉCOUTE la question ; le texte de Vosk n'est qu'un indice et le secours :
+     *  ordre d'essai = modèle principal (audio), modèle principal (texte), puis chaque modèle de remplacement (audio puis texte).
+     *  Le suivant part tout de suite si le précédent échoue, ou en parallèle après 7 s (9 s sans audio) s'il est lent ;
+     *  la réponse du premier candidat (l'audio du modèle principal) garde la priorité jusqu'à 15 s au total. */
+    fun answer(provs: List<Prov>, raw: String, pcm: ByteArray? = null): String? {
         val text = stripQ(raw)
         if (text.isBlank() || provs.isEmpty()) return null
         val gem = isGem(provs[0])
@@ -135,23 +157,36 @@ object Brain {
             for (i in 1 until provs.size) { chain.add(provs[i]) }
         }
         for ((i, c) in chain.withIndex()) c.reasoning = if (i == 0 || gem) "medium" else "low"
+        var audioB64: String? = null
+        // l'audio est refusé plusieurs fois de suite (HTTP 4xx) : on l'abandonne 30 min pour ne pas ralentir, le texte suffit
+        val audioBlocked = audioFails >= 3 && System.currentTimeMillis() - audioBadAt < 30 * 60 * 1000L
+        if (gem && !audioBlocked && pcm != null && pcm.size >= 16000) {
+            try { audioB64 = wavB64(pcm) } catch (_: Throwable) { audioB64 = null }
+        }
+        val cands = ArrayList<Cand>()
+        for (p in chain) {
+            if (audioB64 != null) { cands.add(Cand(p, true)) }
+            val t = Prov(p.url, p.key, p.model)
+            t.reasoning = p.reasoning
+            cands.add(Cand(if (audioB64 != null) t else p, false))
+        }
         val start = System.currentTimeMillis()
         val q = java.util.concurrent.LinkedBlockingQueue<Pair<Int, String?>>()
         val launchedBox = java.util.concurrent.atomic.AtomicInteger(0)
         val launch = {
             val idx = launchedBox.getAndIncrement()
-            val prov = chain[idx]
+            val cand = cands[idx]
             Thread {
                 var res: String? = null
-                try { res = one(prov, text, start + 30000) } catch (_: Exception) { res = null }
+                try { res = one(cand.prov, text, start + 30000, if (cand.audio) audioB64 else null) } catch (_: Throwable) { res = null }
                 q.put(Pair(idx, res))
             }.start()
         }
         launch()
         if (!gem) {
-            while (launchedBox.get() < chain.size) { launch() }
+            while (launchedBox.get() < cands.size) { launch() }
         }
-        val stagger = 9000L
+        val stagger = if (audioB64 != null) 7000L else 9000L
         var nextHedge = start + stagger
         val end = start + 35000
         var deadline = end
@@ -160,11 +195,11 @@ object Brain {
         var settled = 0
         val info = StringBuilder()
         try {
-            while (settled < chain.size) {
+            while (settled < cands.size) {
                 val now = System.currentTimeMillis()
                 if (now >= deadline) break
                 var wait = deadline - now
-                if (launchedBox.get() < chain.size) {
+                if (launchedBox.get() < cands.size) {
                     if (now >= nextHedge) { launch(); nextHedge = now + stagger; continue }
                     wait = minOf(wait, nextHedge - now)
                 }
@@ -172,7 +207,12 @@ object Brain {
                 settled++
                 val i = r.first
                 val v = r.second
-                info.append(chain[i].model).append(' ').append((System.currentTimeMillis() - start) / 100 / 10.0).append("s=").append(v ?: ("échec : " + chain[i].err)).append("  ")
+                val c = cands[i]
+                if (c.audio) {
+                    if (v != null) { audioFails = 0 }
+                    else if (c.prov.err.startsWith("HTTP 4") && !c.prov.err.startsWith("HTTP 429")) { audioFails++; audioBadAt = System.currentTimeMillis() }
+                }
+                info.append(c.prov.model).append(if (c.audio) " (audio) " else " (texte) ").append((System.currentTimeMillis() - start) / 100 / 10.0).append("s=").append(v ?: ("échec : " + c.prov.err)).append("  ")
                 if (i == 0) {
                     if (v != null) return v
                     primaryDone = true
@@ -181,7 +221,7 @@ object Brain {
                     if (primaryDone) return v
                     if (backup == null) { backup = v; deadline = minOf(end, maxOf(System.currentTimeMillis(), start + 15000)) }
                 }
-                if (v == null && launchedBox.get() < chain.size && settled >= launchedBox.get()) { launch(); nextHedge = System.currentTimeMillis() + stagger }   // un modèle a échoué : le suivant part tout de suite
+                if (v == null && launchedBox.get() < cands.size && settled >= launchedBox.get()) { launch(); nextHedge = System.currentTimeMillis() + stagger }   // un candidat a échoué : le suivant part tout de suite
             }
             return backup
         } finally { lastInfo = info.toString().trim() }
@@ -255,14 +295,14 @@ object Brain {
     val LETW = arrayOf("a", "bi", "ci", "di", "e", "effe", "gi", "acca")
 
     /** Un fournisseur : au besoin on retire « reasoning_effort » (400) puis on cherche un modèle disponible (404 / 400). */
-    private fun one(p: Prov, text: String, until: Long): String? {
+    private fun one(p: Prov, text: String, until: Long, audioB64: String?): String? {
         var prov = p
         var eff = true
         var retries = 0
         p.err = ""
         var attempt = 0
         while (attempt < 3) {
-            val r = try { post(prov, text, eff) } catch (e: Exception) {
+            val r = try { post(prov, text, eff, if (audioB64 != null) SYSTEM_AUDIO else SYSTEM, audioB64) } catch (e: Exception) {
                 // coupure internet (même brève) : on réessaie toutes les secondes jusqu'au plafond, la question n'est pas perdue
                 p.err = (e.javaClass.simpleName + " " + (e.message ?: "")).take(60)
                 if (System.currentTimeMillis() + 1200 < until) { try { Thread.sleep(1000) } catch (_: Exception) {}; continue }
@@ -276,6 +316,7 @@ object Brain {
             p.err = "HTTP " + r.first + " " + r.second.take(80).replace("\n", " ")
             if (r.first in 500..599 && retries < 1 && System.currentTimeMillis() + 2500 < until) { retries++; try { Thread.sleep(1200) } catch (_: Exception) {}; continue }      // serveur surchargé : on retente
             if (r.first == 400 && eff) { eff = false; attempt++; continue }
+            if (audioB64 != null && (r.first == 400 || r.first == 404)) return null      // le modèle n'accepte pas l'audio : on passe au texte
             if (r.first == 404 || r.first == 400) {
                 val m = heal(prov)
                 if (m != null && m != prov.model) { prov = Prov(prov.url, prov.key, m); attempt++; continue }
@@ -285,7 +326,17 @@ object Brain {
         return null
     }
 
-    private fun post(p: Prov, user: String, eff: Boolean, sys: String = SYSTEM): Pair<Int, String> {
+    private fun userMessage(user: String, audioB64: String?): JSONObject {
+        val m = JSONObject().put("role", "user")
+        if (audioB64 == null) { m.put("content", user.take(4000)); return m }
+        val parts = JSONArray()
+        parts.put(JSONObject().put("type", "text").put("text", "Transcription automatique approximative (indice, peut contenir des erreurs) : " + user.take(1500)))
+        parts.put(JSONObject().put("type", "input_audio").put("input_audio", JSONObject().put("data", audioB64).put("format", "wav")))
+        m.put("content", parts)
+        return m
+    }
+
+    private fun post(p: Prov, user: String, eff: Boolean, sys: String = SYSTEM, audioB64: String? = null): Pair<Int, String> {
         val c = URL(p.url + "/chat/completions").openConnection() as HttpURLConnection
         try {
             c.requestMethod = "POST"
@@ -296,7 +347,7 @@ object Brain {
             c.setRequestProperty("Authorization", "Bearer " + p.key)
             val msgs = JSONArray()
                 .put(JSONObject().put("role", "system").put("content", sys))
-                .put(JSONObject().put("role", "user").put("content", user.take(4000)))
+                .put(userMessage(user, audioB64))
             val body = JSONObject().put("model", p.model).put("temperature", 0).put("max_tokens", 1024).put("messages", msgs)
             if (eff) body.put("reasoning_effort", p.reasoning)
             c.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }

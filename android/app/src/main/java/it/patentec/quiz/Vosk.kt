@@ -17,6 +17,10 @@ object VoskEngine {
     @Volatile var failed: String? = null
     @Volatile private var loading = false
     @Volatile private var sess = 0
+    @Volatile private var pcmOut: ByteArray? = null
+
+    /** Enregistrement (PCM 16 kHz mono) de la dernière question entendue, ou null. Une seule lecture. */
+    fun takePcm(): ByteArray? { val p = pcmOut; pcmOut = null; return p }
 
     fun load(ctx: Context) {
         if (model != null || loading) return
@@ -45,6 +49,8 @@ object VoskEngine {
             var rec: Recognizer? = null
             var err = ""
             var result: String? = null
+            val rec16 = java.io.ByteArrayOutputStream()
+            var started = false
             try {
                 val rate = 16000
                 val minBuf = AudioRecord.getMinBufferSize(rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
@@ -95,6 +101,11 @@ object VoskEngine {
                         out[2 * i] = (v and 0xff).toByte()
                         out[2 * i + 1] = (v shr 8).toByte()
                     }
+                    // on garde le son de la question (1,5 s avant le début de la parole, 75 s au plus) pour l'envoyer à Gemini
+                    if (!started) {
+                        rec16.write(out, 0, n * 2)
+                        if (rec16.size() > 64000) { val old = rec16.toByteArray(); rec16.reset(); rec16.write(old, old.size - 48000, 48000) }
+                    } else if (rec16.size() < 2400000) { rec16.write(out, 0, n * 2) }
                     val fin = r.acceptWaveForm(out, n * 2)
                     val now = System.currentTimeMillis()
                     if (now - lastDiag > 8000) {      // diagnostic : le micro capte-t-il vraiment du son écran verrouillé ?
@@ -104,11 +115,12 @@ object VoskEngine {
                     }
                     if (fin) {
                         val t = JSONObject(r.result).optString("text", "").trim()
-                        if (t.isNotEmpty()) { text = (text + " " + t).trim(); pieces++; lastFinal = now }
+                        if (t.isNotEmpty()) { text = (text + " " + t).trim(); pieces++; lastFinal = now; started = true }
                         puntoSince = 0L; lastPartial = ""
                     } else {
                         val pt = JSONObject(r.partialResult).optString("partial", "").trim()
                         lastPartial = pt
+                        if (pt.isNotEmpty()) started = true
                         if (pt.isNotEmpty() && text.isNotEmpty()) lastFinal = now      // il reparle : on repousse la fin
                         // « punto » dit en dernier et resté stable 0,3 s : la question est finie, pas besoin d'attendre la fin du morceau
                         if (Brain.endsPunto(pt)) { if (puntoSince == 0L) puntoSince = now } else puntoSince = 0L
@@ -127,6 +139,7 @@ object VoskEngine {
             }
             if (sess == my) {
                 val res = result
+                pcmOut = if (res != null && started) { try { rec16.toByteArray() } catch (_: Throwable) { null } } else null
                 h.post { onDone(res, if (res != null) "" else if (err.isEmpty()) "aborted" else err) }
             }
         }.start()
