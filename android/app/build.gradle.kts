@@ -9,8 +9,8 @@ android {
         applicationId = "it.patentec.quiz"
         minSdk = 29
         targetSdk = 34
-        versionCode = 32
-        versionName = "1.32"
+        versionCode = 33
+        versionName = "1.33"
     }
     // Clé fixe : chaque nouvel APK s'installe par-dessus l'ancien (sinon « paquet non valide »)
     signingConfigs {

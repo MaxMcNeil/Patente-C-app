@@ -118,7 +118,9 @@ object Brain {
     private fun isGem(p: Prov) = p.url.contains("generativelanguage.googleapis.com")
 
     private const val AUDIO_NOTE = " Tu reçois ici l'ENREGISTREMENT AUDIO de la question, en italien (la voix peut être très basse). Il n'y a AUCUNE transcription : écoute l'audio avec attention, surtout les chiffres, les durées, les unités et les négations. " +
-        "Le mot « punto » dit à la fin marque la fin de la question : ignore-le."
+        "Le mot « punto » dit à la fin marque la fin de la question : ignore-le. " +
+        "Si l'enregistrement n'est CLAIREMENT PAS un énoncé de quiz (conversation, télévision, musique, bruit, phrase sans aucun rapport avec la conduite, le code de la route, les véhicules, les temps de conduite et de repos, les documents ou le transport), réponds {\"verdetto\":\"aucune\"}. " +
+        "Au moindre doute, ou si un énoncé plausible est présent même mal prononcé, réponds Vero ou Falso, jamais « aucune »."
     private val SYSTEM_AUDIO = SYSTEM + AUDIO_NOTE
 
     class Cand(val prov: Prov, val audio: Boolean)
@@ -335,7 +337,7 @@ object Brain {
         val m = JSONObject().put("role", "user")
         if (audioB64 == null) { m.put("content", user.take(4000)); return m }
         val parts = JSONArray()
-        parts.put(JSONObject().put("type", "text").put("text", "Voici l'enregistrement de la question (en italien). Écoute-le et réponds uniquement Vero ou Falso."))
+        parts.put(JSONObject().put("type", "text").put("text", "Voici l'enregistrement de la question (en italien). Écoute-le et réponds Vero ou Falso (ou aucune si ce n'est clairement pas une question de quiz)."))
         parts.put(JSONObject().put("type", "input_audio").put("input_audio", JSONObject().put("data", audioB64).put("format", "wav")))
         m.put("content", parts)
         return m
@@ -409,6 +411,7 @@ object Brain {
         if (m != null) r = m.groupValues[1]
         r = r.lowercase().replace(Regex("[.!\"'`«»]"), "").trim()
         r = r.replace(Regex("^(risposta|answer|opzione|scelta|n°|numero)\\s*"), "")
+        if (r in setOf("aucune", "nessuna", "none")) return "Aucune"      // audio qui n'est pas une question : ignoré en silence
         if (r in setOf("vero", "true", "v", "si", "sì", "yes", "corretto", "esatto")) return "Vero"
         if (r in setOf("falso", "false", "f", "no", "errato", "sbagliato")) return "Falso"
         var k = -1

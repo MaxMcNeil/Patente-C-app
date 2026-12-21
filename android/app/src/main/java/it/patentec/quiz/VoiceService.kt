@@ -547,7 +547,8 @@ class VoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListener
     private fun nAnswered(q: String, v: String?) {
         if (!convOn) return          // même si la page a repris la main entre-temps : une réponse trouvée n'est jamais perdue
         logEv("IA détail : " + Brain.lastInfo)
-        logEv("IA : " + (v ?: "aucune réponse") + (if (native) "" else " (réponse tardive)") + " pour « " + q.take(120) + " »")
+        logEv("IA : " + (if (v == "Aucune") "ignoré (pas une question)" else (v ?: "aucune réponse")) + (if (native) "" else " (réponse tardive)") + " pour « " + q.take(120) + " »")
+        if (v == "Aucune") { nLater(300); return }               // Gemini a entendu une conversation / du bruit, pas une question : aucune vibration
         if (v == null) {
             buzz(this, "none")                                  // pas de réponse : 2 vibrations
             nLater(1500)
