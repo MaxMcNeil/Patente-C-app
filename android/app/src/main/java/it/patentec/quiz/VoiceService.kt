@@ -529,6 +529,7 @@ class VoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListener
         nBuf = ""; nPieces = 0
         if (q.isEmpty()) { nListen(false); return }
         // pas de commande vocale « stop » : un « stop » parlé est du bruit, la question est finie quand on se tait
+        val sure = Brain.endsPunto(q) || Brain.endsLikePunto(q)       // « punto » entendu par Vosk : c'est une vraie question, jamais du bruit
         q = Brain.stripPunto(ENDRE.replace(q, "").trim())
         if (q.isEmpty() || Brain.fragment(q) || (Brain.norm(q).split(" ").size <= 1 && STOPRE.containsMatchIn(q))) { nLater(300); return }
         val n = Brain.norm(q)
@@ -539,7 +540,7 @@ class VoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListener
         val provs = Brain.parseCfg(cfgJson)
         if (pcm != null) logEv("audio de la question joint à la demande : " + (pcm.size / 1024) + " Ko, " + (pcm.size / 32000) + " s")
         Thread {
-            val v = try { Brain.answer(provs, q, pcm) } catch (_: Throwable) { null }
+            val v = try { Brain.answer(provs, q, pcm, sure) } catch (_: Throwable) { null }
             h.post { nAnswered(q, v) }
         }.start()
     }

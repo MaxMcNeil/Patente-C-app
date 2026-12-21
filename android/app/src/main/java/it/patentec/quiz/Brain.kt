@@ -120,7 +120,7 @@ object Brain {
     private const val AUDIO_NOTE = " Tu reçois ici l'ENREGISTREMENT AUDIO de la question, en italien (la voix peut être très basse). Il n'y a AUCUNE transcription : écoute l'audio avec attention, surtout les chiffres, les durées, les unités et les négations. " +
         "Le mot « punto » dit à la fin marque la fin de la question : ignore-le. " +
         "Si l'enregistrement n'est CLAIREMENT PAS un énoncé de quiz (conversation, télévision, musique, bruit, phrase sans aucun rapport avec la conduite, le code de la route, les véhicules, les temps de conduite et de repos, les documents ou le transport), réponds {\"verdetto\":\"aucune\"}. " +
-        "Au moindre doute, ou si un énoncé plausible est présent même mal prononcé, réponds Vero ou Falso, jamais « aucune »."
+        "Si le mot « punto » est dit à la fin, ce n'est JAMAIS du bruit : réponds Vero ou Falso. Au moindre doute, ou si un énoncé plausible est présent même mal prononcé, réponds Vero ou Falso, jamais « aucune »."
     private val SYSTEM_AUDIO = SYSTEM + AUDIO_NOTE
 
     class Cand(val prov: Prov, val audio: Boolean)
@@ -143,7 +143,10 @@ object Brain {
      *  ordre d'essai = modèle principal (audio), modèle principal (texte), puis chaque modèle de remplacement (audio puis texte).
      *  Le suivant part tout de suite si le précédent échoue, ou en parallèle après 7 s (9 s sans audio) s'il est lent ;
      *  la réponse du premier candidat (l'audio du modèle principal) garde la priorité jusqu'à 15 s au total. */
-    fun answer(provs: List<Prov>, raw: String, pcm: ByteArray? = null): String? {
+    /** Mots de la patente C / du code de la route : si Vosk en entend un, l'audio n'est pas du bruit de voisinage, même si Gemini dit « aucune ». */
+    private val DOMAIN = Regex("segnal|veicol|autocarr|autotren|autoartic|rimorch|tonnellat|patente|conducent|guidare|guida |riposo|pausa|tachigraf|cronotachigraf|velocit|autostrad|carico|massa|sorpass|precedenz|frenan|freni|trasport|merci|cabina|carta di circolazione|codice della strada|revision|assicura|pannell|sporgen", RegexOption.IGNORE_CASE)
+
+    fun answer(provs: List<Prov>, raw: String, pcm: ByteArray? = null, sureQuestion: Boolean = false): String? {
         val text = stripQ(raw)
         if (text.isBlank() || provs.isEmpty()) return null
         val gem = isGem(provs[0])
@@ -207,13 +210,16 @@ object Brain {
                 val r = q.poll(wait, TimeUnit.MILLISECONDS) ?: continue
                 settled++
                 val i = r.first
-                val v = r.second
+                var v = r.second
                 val c = cands[i]
+                // « aucune » (pas une question) n'est accepté que si tu n'as pas dit « punto » et que Vosk n'entend aucun mot de la patente ; sinon le texte répond
+                var ignoredAudio = false
+                if (v == "Aucune" && (sureQuestion || DOMAIN.containsMatchIn(raw))) { v = null; ignoredAudio = true }
                 if (c.audio) {
-                    if (v != null) { audioFails = 0 }
+                    if (v != null || ignoredAudio) { audioFails = 0 }
                     else if (c.prov.err.startsWith("HTTP 4") && !c.prov.err.startsWith("HTTP 429")) { audioFails++; audioBadAt = System.currentTimeMillis() }
                 }
-                info.append(c.prov.model).append(if (c.audio) " (audio) " else " (texte) ").append((System.currentTimeMillis() - start) / 100 / 10.0).append("s=").append(v ?: ("échec : " + c.prov.err)).append("  ")
+                info.append(c.prov.model).append(if (c.audio) " (audio) " else " (texte) ").append((System.currentTimeMillis() - start) / 100 / 10.0).append("s=").append(v ?: (if (ignoredAudio) "aucune écartée (question probable)" else ("échec : " + c.prov.err))).append("  ")
                 if (i == 0) {
                     if (v != null) return v
                     primaryDone = true
