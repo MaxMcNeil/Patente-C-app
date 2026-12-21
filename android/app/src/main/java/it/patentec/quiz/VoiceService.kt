@@ -18,6 +18,7 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
+import android.os.SystemClock
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.speech.RecognitionListener
@@ -158,9 +159,28 @@ class VoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListener
      *  - sans réponse depuis 15 s (page figée, écran verrouillé…) : le service prend le relais SEUL (écoute, IA, voix) ;
      *  - sans réponse depuis 60 s : on recharge aussi la page, qui relancera son écoute. */
     private var lastReload = 0L
+    private var lastTick = 0L
+    private val bornAt = System.currentTimeMillis()
+    private val bornUp = SystemClock.uptimeMillis()
+
+    /** Le téléphone a suspendu l'appli (économie de batterie) : on le note dans le journal, on relance l'écoute à zéro et on prévient par vibrations brèves. */
+    private fun onFrozen(ms: Long) {
+        val f = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.ROOT)
+        val now = System.currentTimeMillis()
+        logEv("GEL : le téléphone a suspendu l'appli pendant " + (ms / 1000) + " s (de " + f.format(java.util.Date(now - ms)) + " à " + f.format(java.util.Date(now)) + ") : l'écoute repart à zéro")
+        if (convOn && native) {
+            VoskEngine.stop()
+            h.postDelayed({ if (native) nListen(false) }, 300)
+            buzz(this, "restart")
+        }
+    }
+
     private val watch = object : Runnable {
         override fun run() {
             try {
+                val tk = System.currentTimeMillis()
+                if (lastTick != 0L && tk - lastTick > 20000) onFrozen(tk - lastTick)
+                lastTick = tk
                 if (convOn) {
                     js("window.__nv&&window.__nv.ping&&window.__nv.ping()")
                     val now = System.currentTimeMillis()
@@ -272,7 +292,7 @@ class VoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListener
 
     private val beat = object : Runnable {
         var n = 0
-        override fun run() { n++; logEv("service vivant depuis " + (n * 5) + " min · relais " + (if (native) "service" else "page") + " · Vosk " + (if (VoskEngine.model != null) "prêt" else "absent")); h.postDelayed(this, 300000) }
+        override fun run() { n++; logEv("service vivant : " + ((System.currentTimeMillis() - bornAt) / 60000) + " min d'horloge, " + ((SystemClock.uptimeMillis() - bornUp) / 60000) + " min éveillé · relais " + (if (native) "service" else "page") + " · Vosk " + (if (VoskEngine.model != null) "prêt" else "absent")); h.postDelayed(this, 300000) }
     }
 
     fun handle(what: String, lang: String?, text: String?) {
