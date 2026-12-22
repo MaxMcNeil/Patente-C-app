@@ -323,6 +323,7 @@ object Brain {
             }
             if (r.first in 200..299) {
                 val v = verdict(contentOf(r.second))
+                if (v == "Aucune" && audioB64 != null) return "Aucune"      // l'audio n'est pas une question : answer() décide (journal du 22/12 : « aucune » était jeté comme réponse inexploitable)
                 if (v != "Vero" && v != "Falso") p.err = "réponse inexploitable : " + contentOf(r.second).take(40)
                 return if (v == "Vero" || v == "Falso") v else null      // uniquement Vero / Falso
             }
