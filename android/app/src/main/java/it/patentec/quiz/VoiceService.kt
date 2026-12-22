@@ -160,14 +160,40 @@ class VoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListener
      *  - sans réponse depuis 60 s : on recharge aussi la page, qui relancera son écoute. */
     private var lastReload = 0L
     private var lastTick = 0L
+    private var lastUp = 0L          // uptime (hors veille profonde) au dernier tick : la différence avec l'horloge dit si le CPU dormait
     private val bornAt = System.currentTimeMillis()
     private val bornUp = SystemClock.uptimeMillis()
 
     /** Le téléphone a suspendu l'appli (économie de batterie) : on le note dans le journal, on relance l'écoute à zéro et on prévient par vibrations brèves. */
-    private fun onFrozen(ms: Long) {
+    /** Photo de l'état du téléphone au moment d'un gel : écran, charge, température, économie d'énergie, mode Doze, chauffe, optimisation batterie. */
+    private fun diag(upMs: Long, ms: Long): String {
+        val parts = ArrayList<String>()
+        try {
+            val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+            parts.add("écran " + (if (pm.isInteractive) "allumé" else "éteint"))
+            parts.add("Doze " + (if (pm.isDeviceIdleMode) "OUI" else "non"))
+            parts.add("économiseur " + (if (pm.isPowerSaveMode) "OUI" else "non"))
+            try { parts.add("optimisation batterie de l'appli " + (if (pm.isIgnoringBatteryOptimizations(packageName)) "désactivée" else "ACTIVE")) } catch (_: Throwable) {}
+            if (android.os.Build.VERSION.SDK_INT >= 29) { try { parts.add("chauffe système niveau " + pm.currentThermalStatus + " (0 = normal)") } catch (_: Throwable) {} }
+        } catch (_: Throwable) {}
+        try {
+            val b = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+            if (b != null) {
+                val plugged = b.getIntExtra("plugged", 0)
+                val temp = b.getIntExtra("temperature", 0) / 10.0
+                val lvl = b.getIntExtra("level", -1)
+                parts.add((if (plugged != 0) "en charge" else "sur batterie") + " " + lvl + " %, " + temp + " °C")
+            }
+        } catch (_: Throwable) {}
+        parts.add("CPU éveillé " + (upMs / 1000) + " s sur " + (ms / 1000) + " s d'horloge")
+        return parts.joinToString(" · ")
+    }
+
+    private fun onFrozen(ms: Long, upMs: Long = ms) {
         val f = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.ROOT)
         val now = System.currentTimeMillis()
         logEv("GEL : le téléphone a suspendu l'appli pendant " + (ms / 1000) + " s (de " + f.format(java.util.Date(now - ms)) + " à " + f.format(java.util.Date(now)) + ") : l'écoute repart à zéro")
+        logEv("GEL détail : " + diag(upMs, ms))
         if (convOn && native) {
             VoskEngine.stop()
             h.postDelayed({ if (native) nListen(false) }, 300)
@@ -179,8 +205,10 @@ class VoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListener
         override fun run() {
             try {
                 val tk = System.currentTimeMillis()
-                if (lastTick != 0L && tk - lastTick > 20000) onFrozen(tk - lastTick)
+                val up = SystemClock.uptimeMillis()
+                if (lastTick != 0L && tk - lastTick > 20000) onFrozen(tk - lastTick, up - lastUp)
                 lastTick = tk
+                lastUp = up
                 if (convOn) {
                     js("window.__nv&&window.__nv.ping&&window.__nv.ping()")
                     val now = System.currentTimeMillis()
